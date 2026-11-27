@@ -142,10 +142,11 @@ namespace Plugin
 	[[nodiscard]] std::optional<std::size_t> ImpactRowByModel(const char* a_model);
 
 	// ------------------------------------------------------------------ CreatureLights.cpp: the lights
-	void                                               InstallLights();                    // data load: a character's two 3D slots and the game's events
-	void                                               DropLights();                       // a game loads, or a new one starts
-	void                                               LookAround();                       // main thread: light every creature already loaded (after a game loads)
-	void                                               ApplyNow(bool a_othersToo = true);  // main thread: the settings onto every creature now (the menu); false while a slider moves: whose light shows cannot change
+	void                                               InstallLights();                       // data load: a character's two 3D slots and the game's events
+	void                                               DropLights();                          // a game loads, or a new one starts
+	void                                               SaveLoading(bool a_loading) noexcept;  // between a save's pre-load and post-load: nothing noted
+	void                                               LookAround();                          // main thread: light every creature already loaded (after a game loads)
+	void                                               ApplyNow(bool a_othersToo = true);     // main thread: the settings onto every creature now (the menu); false while a slider moves: whose light shows cannot change
 	[[nodiscard]] std::size_t                          LitCount();
 	[[nodiscard]] nlohmann::json                       LitReport();          // main thread: every creature lit now and its lights (DevBench)
 	[[nodiscard]] std::uint32_t                        LitAbilitiesNoted();  // how many applied abilities that carry a light the game's event announced (DevBench)

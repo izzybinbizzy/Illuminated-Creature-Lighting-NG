@@ -935,15 +935,19 @@ namespace Plugin
 			std::vector<std::uint32_t>              artOn, artOff;  // art effects whose art a row names: started, ended (their ids)
 			std::vector<ImpactOne>                  impactGone;     // an impact's light whose particle ended: taken off the scene here
 			// a claimed particle whose update ran off the main thread, held until its light is hung here
-			std::vector<std::pair<RE::NiPointer<RE::BSTempEffectParticle>, std::size_t>> impactHang;
-			std::vector<std::pair<RE::FormID, RE::FormID>>                               worn;       // id, the ability's effect that carries a light
-			std::vector<std::pair<RE::FormID, bool>>                                     furniture;  // id, true = got up (AsleepUndead)
+			std::vector<std::pair<const RE::BSTempEffectParticle*, std::size_t>> impactHang;
+			std::vector<std::pair<RE::FormID, RE::FormID>>                       worn;       // id, the ability's effect that carries a light
+			std::vector<std::pair<RE::FormID, bool>>                             furniture;  // id, true = got up (AsleepUndead)
 			// a casting light still up when its caster's 3D went: the game leaves it in the scene with nobody there
 			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>> castLights;
 			bool                                                           pick{ false };  // her cell changed, or a creature finished dying
 			std::atomic<bool>                                              any{ false };
 		};
 		Noted gNoted;
+		// between a save's pre-load and its post-load: the old world's loads and teardown still finish on loader threads, and a note
+		// of them would hang lights on an old body after the new world loaded (the reload crash's suspect). Nothing is noted then;
+		// the post-load look round lights every creature from its stored body
+		std::atomic<bool> gSaveLoading{ false };
 
 		// art effects' ends are noted only while an art light of ours is up or one waits to be hung (main thread, after every relight)
 		void RearmArt()
@@ -1057,18 +1061,18 @@ namespace Plugin
 			if (!gNoted.any.exchange(false)) {
 				return;
 			}
-			const LightKit::Cost::Scope                                                  cost(kCostSlot, "creature events");
-			const auto                                                                   s = SettingsNow();
-			std::vector<Loaded>                                                          loaded;
-			std::vector<RE::FormID>                                                      died, cast, calm, art;
-			std::vector<std::pair<RE::FormID, bool>>                                     furniture;
-			std::vector<std::pair<RE::FormID, int>>                                      notice;
-			std::vector<std::pair<RE::FormID, RE::FormID>>                               worn;
-			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>>               castLights;
-			std::vector<std::uint32_t>                                                   artOn, artOff;
-			std::vector<ImpactOne>                                                       impactGone;
-			std::vector<std::pair<RE::NiPointer<RE::BSTempEffectParticle>, std::size_t>> impactHang;
-			bool                                                                         pick = false;
+			const LightKit::Cost::Scope                                          cost(kCostSlot, "creature events");
+			const auto                                                           s = SettingsNow();
+			std::vector<Loaded>                                                  loaded;
+			std::vector<RE::FormID>                                              died, cast, calm, art;
+			std::vector<std::pair<RE::FormID, bool>>                             furniture;
+			std::vector<std::pair<RE::FormID, int>>                              notice;
+			std::vector<std::pair<RE::FormID, RE::FormID>>                       worn;
+			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>>       castLights;
+			std::vector<std::uint32_t>                                           artOn, artOff;
+			std::vector<ImpactOne>                                               impactGone;
+			std::vector<std::pair<const RE::BSTempEffectParticle*, std::size_t>> impactHang;
+			bool                                                                 pick = false;
 			{
 				std::scoped_lock l{ gNoted.lock };
 				loaded.swap(gNoted.loaded);
@@ -1108,7 +1112,7 @@ namespace Plugin
 				TakeImpact(one, LightKit::Scene());
 			}
 			for (const auto& [particle, row] : impactHang) {
-				HangImpact(particle.get(), row);
+				HangImpact(particle, row);
 			}
 			Arrivals                             arrivals;
 			std::optional<LightKit::Cost::Scope> loadedCost;
@@ -1193,6 +1197,9 @@ namespace Plugin
 		template <class F>
 		void Note(F&& a_add) noexcept
 		{
+			if (gSaveLoading.load(std::memory_order_acquire)) {
+				return;
+			}
 			Guarded("event note", [&]() {
 				{
 					std::scoped_lock l{ gNoted.lock };
@@ -1411,7 +1418,7 @@ namespace Plugin
 			if (REX::W32::GetCurrentThreadId() == gMainThread) {
 				HangImpact(a_this, *row);
 			} else {
-				Note([a_this, row]() { gNoted.impactHang.emplace_back(RE::NiPointer<RE::BSTempEffectParticle>(a_this), *row); });
+				Note([a_this, row]() { gNoted.impactHang.emplace_back(a_this, *row); });
 			}
 		}
 
@@ -1735,6 +1742,11 @@ namespace Plugin
 		}
 		SKSE::log::info("lights follow the game's events; their motion is the game's own dimmer controllers (light cap {})", Cap());
 		InstallObjectLights();
+	}
+
+	void SaveLoading(bool a_loading) noexcept
+	{
+		gSaveLoading.store(a_loading, std::memory_order_release);
 	}
 
 	void DropLights()

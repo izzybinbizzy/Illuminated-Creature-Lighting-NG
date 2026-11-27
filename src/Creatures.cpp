@@ -45,7 +45,8 @@ namespace Plugin
 		std::unordered_map<std::string, ClaimFile> gClaimFiles;
 		Anima::Lighters                            gFound{};
 		std::size_t                                gFiles{ 0 };
-		std::atomic<bool>                          gBlankArt{ false };  // a row's glow art (blankif=) draws nothing: the menu shows its switch
+		std::atomic<bool>                          gBlankArt{ false };                           // a row's glow art (blankif=) draws nothing: the menu shows its switch
+		constexpr std::uintmax_t                   kMostFileBytes = std::uintmax_t{ 16 } << 20;  // a creatures or light file past this is passed over
 		// gFound and the menu's lists: written on the main thread (a creature met in play adds to them), read by the menu's render thread
 		std::mutex gOthersLock;
 
@@ -130,6 +131,12 @@ namespace Plugin
 				gPicksRead[i].store(settings.picks[i], std::memory_order_relaxed);
 			}
 			for (const auto& path : files) {
+				// no creatures file comes near this: a bigger one would stop the data-load work on memory, so it is named and passed over
+				std::error_code big;
+				if (const auto size = std::filesystem::file_size(path, big); big || size > kMostFileBytes) {
+					SKSE::log::warn("creatures file {}: {} - passed over", Utf8(path.filename()), big ? "not readable" : "past 16 MB");
+					continue;
+				}
 				std::ifstream in(path);
 				std::size_t   skipped = 0;
 				auto          rows = Anima::ReadCreatures(in, skipped);
@@ -443,6 +450,11 @@ namespace Plugin
 				if (!mod) {
 					continue;
 				}
+				// no light file comes near this: a bigger one would stop the data-load work on memory, so it is named and passed over
+				if (const auto size = it->file_size(one); one || size > kMostFileBytes) {
+					SKSE::log::warn("other mods' lights: {} is {} - passed over", Utf8(rel), one ? "not readable" : "past 16 MB");
+					continue;
+				}
 				std::ifstream in(it->path(), std::ios::binary);
 				const auto    doc = nlohmann::json::parse(in, nullptr, false, true);  // no exceptions; a comment does not drop the file
 				if (!doc.is_array()) {
@@ -454,7 +466,10 @@ namespace Plugin
 				auto& claimFile = gClaimFiles[Anima::LightPlacerKey(AsLightPlacerNames(stem))];
 				claimFile.mod = *mod;
 				// a named mod is offered by its files alone; any other Light Placer file only once it lights one of our creatures
-				gFound[*mod] = gFound[*mod] || *mod != Anima::kOtherUnnamed;
+				{
+					std::scoped_lock l{ gOthersLock };  // the menu reads gFound under it on the render thread
+					gFound[*mod] = gFound[*mod] || *mod != Anima::kOtherUnnamed;
+				}
 				for (const auto& entry : doc) {
 					const auto models = entry.is_object() ? entry.find("models") : entry.end();
 					if (models == entry.end() || !models->is_array()) {
@@ -529,6 +544,8 @@ namespace Plugin
 		// wear - a race's own and its NPCs' (for the menu's list)
 		void FindAlsoLit()
 		{
+			// the menu reads these lists under gOthersLock on the render thread: written under it too
+			std::scoped_lock l{ gOthersLock };
 			gAlsoLit = {};
 			if (gClaims.empty()) {
 				return;
@@ -815,7 +832,10 @@ namespace Plugin
 		gClaimFiles.clear();
 		gAbilityLights.clear();
 		gRaceLights.clear();
-		gFound = {};
+		{
+			std::scoped_lock l{ gOthersLock };
+			gFound = {};
+		}
 		gFiles = 0;
 		ReadFiles();
 		IndexRows();
@@ -1140,6 +1160,13 @@ namespace Plugin
 	void ForgetWornLights()
 	{
 		gWore.clear();
+		// the old world still stands at a load: the ability lights we hid are shown first, so a save that fails to load (the old
+		// world stays) leaves none of them dark; held, so each is still a live light here
+		for (const auto& light : gHidAbility) {
+			if (light) {
+				light->SetAppCulled(false);
+			}
+		}
 		gHidAbility.clear();
 	}
 

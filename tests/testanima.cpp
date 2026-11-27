@@ -10,6 +10,7 @@
 #include "EnbShaderLightsChecks.h"
 #include "FloorLightChecks.h"
 #include "Po3TweaksChecks.h"
+#include "SettingsFileChecks.h"
 #include "LightMath.h"
 #include "RowParkChecks.h"
 #include "TranslationText.h"
@@ -42,7 +43,7 @@ namespace
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
 	constexpr int kFloor = 285 + 9 + EnbShaderLightsChecks::kCount + FloorLightChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
-	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount;
+	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	[[nodiscard]] bool Near(float a, float b, float a_eps = 0.001f) { return std::fabs(a - b) <= a_eps; }
 
@@ -946,6 +947,7 @@ int main()
 	Po3TweaksChecks::Run(Check);        // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	FloorLightChecks::Run(Check);
 	RowParkChecks::Run(Check);
+	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
 	std::printf("%d passed, %d failed\n", gPassed, gFailed);
 	if (gPassed + gFailed < kFloor) {
 		std::printf("FAIL: only %d checks ran, fewer than the floor %d\n", gPassed + gFailed, kFloor);

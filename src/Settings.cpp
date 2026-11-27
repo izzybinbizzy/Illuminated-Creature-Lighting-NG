@@ -6,6 +6,7 @@
 // Settings, read and written by the game-free reader and writer the off-game tests run) under one lock.
 
 #include "Plugin.h"
+#include "SettingsFile.h"
 
 namespace Plugin
 {
@@ -13,8 +14,9 @@ namespace Plugin
 	{
 		constexpr const char* kPath = "Data/SKSE/Plugins/IlluminatedCreatureLightingNG/Settings.ini";
 
-		std::mutex      gLock;
-		Anima::Settings gS;  // under gLock
+		std::mutex       gLock;
+		Anima::Settings  gS;                // under gLock
+		std::atomic_bool gUnread{ false };  // the file is there and was not read whole: never written over this session
 
 		// clamped in the menu's steps of 5, whoever set it - the menu or the file; under gLock
 		void Clamp(Anima::Settings& a_s)
@@ -26,9 +28,15 @@ namespace Plugin
 
 	void LoadSettings()
 	{
-		std::ifstream   in(kPath);
-		Anima::Settings read;
-		const auto      keys = Anima::ReadSettings(in, read);
+		// a file that is there and could not be read whole keeps the defaults for this session and is never written over
+		const auto file = SettingsFile::Whole(kPath);
+		if (file.Unreadable()) {
+			gUnread = true;
+			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", kPath, file.why);
+		}
+		std::istringstream in(file.text);
+		Anima::Settings    read;
+		const auto         keys = Anima::ReadSettings(in, read);
 		{
 			std::scoped_lock l{ gLock };
 			gS = read;
@@ -70,6 +78,10 @@ namespace Plugin
 	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SaveSettings()
 	{
+		if (gUnread) {
+			SKSE::log::warn("settings: not saved - {} was not read whole this session", kPath);
+			return false;
+		}
 		static std::mutex  writing;
 		std::scoped_lock   w{ writing };
 		std::ostringstream out;

@@ -46,8 +46,9 @@ namespace Plugin
 
 	// ------------------------------------------------------------------ Settings.cpp: IlluminatedCreatureLightingNG\Settings.ini, written by the menu
 	void                          LoadSettings();
-	void                          LoadAdvanced();  // the Advanced Settings file, once at game start, before any light (Anima::gTuning)
-	bool                          SaveSettings();  // any thread; false when the file could not be written (logged)
+	void                          LoadAdvanced();             // the Advanced Settings file, once at game start, before any light (Anima::gTuning)
+	bool                          SaveSettings();             // any thread; false when the file could not be written (logged)
+	[[nodiscard]] bool            SettingsUnread() noexcept;  // the file is there and was not read whole: nothing saved this session
 	[[nodiscard]] Anima::Settings SettingsNow();
 	void                          UpdateSettings(const std::function<void(Anima::Settings&)>& a_change);  // under the lock, clamped
 

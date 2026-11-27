@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 35;
+	inline constexpr int kCount = 37;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -140,6 +140,12 @@ namespace AdvancedSettingsChecks
 		// a line far past any setting's, and a file of nonsense: the first fails, the second names at most kMostWarnings and one more
 		const auto longLine = ReadText("[Lights]\n" + std::string(AdvancedSettings::kMostLineChars + 1, 'x') + "\n");
 		ADVANCED_CHECK(longLine.failed && !longLine.complete && longLine.warnings.size() == 1);
+		// UTF-16 by its mark, and a zero byte part way: failed, so neither is written over; the lines before the zero byte stay read,
+		// as a read that breaks off keeps them
+		const auto wide = ReadText(std::string("\xFF\xFE[\0L\0]\0\n\0", 10));
+		ADVANCED_CHECK(wide.failed && !wide.complete && wide.values == defaults && wide.warnings.size() == 1);
+		const auto zero = ReadText(std::string("[Lights]\nCount=3\nSwing\0=1\n", 26));
+		ADVANCED_CHECK(zero.failed && !zero.complete && zero.values[0] == 3.0f && zero.warnings.size() == 1);
 		std::string nonsense = "[Lights]\n";
 		for (int i = 0; i < 100; ++i) {
 			nonsense += "Nope" + std::to_string(i) + "=1\n";

@@ -112,6 +112,10 @@ namespace Plugin
 		void RenderSettings()
 		{
 			const MenuStyle::Page page;
+			// the settings file held unread: a change works this session and is not saved, and the player is told so here as in the log
+			if (SettingsUnread()) {
+				MenuStyle::Warning(T(MenuStyle::kUnreadNotice));
+			}
 			Header(Icon::kBulb, T("Illuminated - Creature Lighting NG"));
 			TextWrapped("%s", T("Creatures give off light: atronachs, wisps, spriggans, ice wraiths, ash spawn, chaurus, familiars and more, on "
 								"Community Shaders, ENB and Vanilla."));

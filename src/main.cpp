@@ -40,6 +40,7 @@
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
+#include "StreamRows.h"
 #include "Translation.h"
 
 using namespace Plugin;
@@ -93,11 +94,13 @@ namespace
 		case SKSE::MessagingInterface::kNewGame:
 			// the old world's loads still finishing are not noted until the save has loaded (a new game has no old world here)
 			SaveLoading(a_msg->type == SKSE::MessagingInterface::kPreLoadGame);
+			StreamRows::SaveLoading(a_msg->type == SKSE::MessagingInterface::kPreLoadGame);
 			DropLights();  // the creatures they hang on are the old game's
 			DropStreams();
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 			SaveLoading(false);
+			StreamRows::SaveLoading(false);
 			LookAround();  // the creatures loaded with the save sent no load event of their own
 			break;
 		default:

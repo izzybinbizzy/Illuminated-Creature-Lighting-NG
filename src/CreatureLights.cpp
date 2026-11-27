@@ -1412,7 +1412,8 @@ namespace Plugin
 				NoteRootName(a_this->particleObject->name.c_str());
 				return;
 			}
-			if (!ClaimImpact(a_this, *row)) {
+			// a save loading: nothing is claimed or hung, so no light of ours waits on a release whose note would be dropped
+			if (gSaveLoading.load(std::memory_order_acquire) || !ClaimImpact(a_this, *row)) {
 				return;
 			}
 			if (REX::W32::GetCurrentThreadId() == gMainThread) {

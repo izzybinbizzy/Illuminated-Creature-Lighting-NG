@@ -75,9 +75,9 @@ namespace Plugin
 		SKSE::log::info("advanced settings: {}", AdvancedSettings::Changed(Anima::kAdvancedKnobs, r.values));
 	}
 
-	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
 
+	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SaveSettings()
 	{
 		if (gUnread) {

@@ -914,7 +914,8 @@ namespace Plugin
 			}
 		}
 
-		// a character's 3D came or went; node: the body a load returned, kept alive until the task hangs lights on it
+		// a character's 3D came or went, by its form id: the task finds the actor and its stored body. node: only a queued load's body where
+		// no store call is hooked (SE / VR), which the game stores later and announces nowhere - held until the task hangs lights on it
 		struct Loaded
 		{
 			RE::FormID                    id{ 0 };
@@ -944,10 +945,9 @@ namespace Plugin
 			std::atomic<bool>                                              any{ false };
 		};
 		Noted gNoted;
-		// between a save's pre-load and its post-load: the old world's loads and teardown still finish on loader threads, and a note
-		// of them would hang lights on an old body after the new world loaded (the reload crash's suspect). Nothing is noted then;
-		// the post-load look round lights every creature from its stored body
-		std::atomic<bool> gSaveLoading{ false };
+		// gSaveLoading (Plugin.h): between a save's pre-load and its post-load a note that holds a game object (a carried body, an old
+		// casting light) is not taken - it would outlive the old world. A note by form id needs no such gate: after the load its id is
+		// the live actor's (its new body) or nothing, and the post-load look round lights every creature from its stored body
 
 		// art effects' ends are noted only while an art light of ours is up or one waits to be hung (main thread, after every relight)
 		void RearmArt()
@@ -1197,9 +1197,6 @@ namespace Plugin
 		template <class F>
 		void Note(F&& a_add) noexcept
 		{
-			if (gSaveLoading.load(std::memory_order_acquire)) {
-				return;
-			}
 			Guarded("event note", [&]() {
 				{
 					std::scoped_lock l{ gNoted.lock };
@@ -1219,10 +1216,15 @@ namespace Plugin
 			static RE::NiAVObject* thunk(RE::Character* a_this, bool a_background)
 			{
 				auto* node = func(a_this, a_background);
-				// a queued load's body is noted at its store on the main thread where that call is hooked (Store3DSite): nothing here then
-				if (node && !(a_background && gStoreHooked.load(std::memory_order_relaxed)) && CouldLight(a_this)) {
-					const auto id = a_this->GetFormID();
-					Note([id, node]() { gNoted.loaded.push_back({ id, true, RE::NiPointer<RE::NiAVObject>(node) }); });
+				// a queued load's body is noted at its store on the main thread where that call is hooked (Store3DSite): nothing here then.
+				// A load that is not queued is stored before the task runs, so its note carries only the id; a queued one where no store
+				// call is hooked (SE / VR) carries its body, and not while a save loads (the post-load look round takes it from its store)
+				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
+				const bool carry = a_background && !hooked;
+				if (node && !(a_background && hooked) && !(carry && gSaveLoading.load(std::memory_order_acquire)) && CouldLight(a_this)) {
+					const auto                    id = a_this->GetFormID();
+					RE::NiPointer<RE::NiAVObject> body(carry ? node : nullptr);
+					Note([id, &body]() { gNoted.loaded.push_back({ id, true, std::move(body) }); });
 				}
 				return node;
 			}
@@ -1246,7 +1248,8 @@ namespace Plugin
 					if (auto* actor = a_ref->As<RE::Character>()) {
 						if (CouldLight(actor)) {
 							const auto id = actor->GetFormID();
-							Note([id, a_node]() { gNoted.loaded.push_back({ id, true, RE::NiPointer<RE::NiAVObject>(a_node) }); });
+							// stored already: the task reads it off the actor, so the note holds nothing
+							Note([id]() { gNoted.loaded.push_back({ id, true, {} }); });
 						}
 						return;
 					}
@@ -1272,6 +1275,10 @@ namespace Plugin
 				}
 			}
 			if (up.empty()) {
+				return;
+			}
+			// an old world's casting light, while a save loads, goes with that world: no note holds it past the load
+			if (gSaveLoading.load(std::memory_order_acquire)) {
 				return;
 			}
 			const auto id = a_actor->GetFormID();

@@ -37,7 +37,9 @@ namespace Plugin
 		{
 			RE::FormID                    id{ 0 };
 			bool                          on{ false };
-			RE::NiPointer<RE::NiAVObject> node;  // a queued load's body travels with its note: the game stores it later and says nothing
+			// only a queued load's body where no store call is hooked (SE / VR): the game stores it later and says nothing. Every other note
+			// is by form id alone, and the task reads the body the game stored
+			RE::NiPointer<RE::NiAVObject> node;
 		};
 		std::mutex               gLock;
 		std::vector<Noted>       gNoted;  // under gLock
@@ -218,8 +220,9 @@ namespace Plugin
 				auto*      ref = on ? RE::TESForm::LookupByID<RE::TESObjectREFR>(id) : nullptr;
 				const auto row = ref ? RowOfBase(ref->GetBaseObject()) : std::nullopt;
 				if (row) {
-					auto& object = gObjects[id];
-					if (object.light && node && static_cast<RE::NiAVObject*>(object.light->parent) != node.get()) {
+					auto&      object = gObjects[id];
+					const auto body = node ? node.get() : ref->Get3D();
+					if (object.light && body && static_cast<RE::NiAVObject*>(object.light->parent) != body) {
 						// a new body: its light is made again on it
 						TakeOff(object, scene);
 					}
@@ -259,10 +262,14 @@ namespace Plugin
 			static RE::NiAVObject* thunk(RE::TESObjectREFR* a_this, bool a_background)
 			{
 				auto* node = func(a_this, a_background);
-				// a queued load is noted at its store on the main thread where that call is hooked (CreatureLights.cpp Store3DSite)
-				if (node && !(a_background && gStoreHooked.load(std::memory_order_relaxed)) && gArmed.load(std::memory_order_relaxed) &&
+				// a queued load is noted at its store on the main thread where that call is hooked (CreatureLights.cpp Store3DSite). One that
+				// is not queued is stored before the task runs: its id alone. A queued one with no store hook (SE / VR) carries its body, but
+				// not while a save loads (a carried old body would outlive its world; the loading screen's end lights every object again)
+				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
+				const bool carry = a_background && !hooked;
+				if (node && !(a_background && hooked) && !(carry && gSaveLoading.load(std::memory_order_acquire)) && gArmed.load(std::memory_order_relaxed) &&
 					RowOfBase(a_this->GetBaseObject())) {
-					Note(a_this->GetFormID(), true, node);
+					Note(a_this->GetFormID(), true, carry ? node : nullptr);
 				}
 				return node;
 			}
@@ -276,7 +283,7 @@ namespace Plugin
 			{
 				func(a_this, a_object, a_queue3DTasks);
 				if (gArmed.load(std::memory_order_relaxed) && RowOfBase(a_this->GetBaseObject())) {
-					Note(a_this->GetFormID(), a_object != nullptr, a_object);
+					Note(a_this->GetFormID(), a_object != nullptr, nullptr);  // stored (or let go) here: the task reads the body off the reference
 				}
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -370,10 +377,10 @@ namespace Plugin
 		gArmed = true;
 	}
 
-	void NoteObjectStored(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_node) noexcept
+	void NoteObjectStored(RE::TESObjectREFR* a_ref, RE::NiAVObject*) noexcept
 	{
 		if (gArmed.load(std::memory_order_relaxed) && RowOfBase(a_ref->GetBaseObject())) {
-			Note(a_ref->GetFormID(), true, a_node);
+			Note(a_ref->GetFormID(), true, nullptr);  // stored already: the task reads it off the reference
 		}
 	}
 

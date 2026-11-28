@@ -131,6 +131,8 @@ namespace Plugin
 	// set once at data load when that call is hooked: a queued load's body is then noted on the main thread at its store, and the two
 	// Load3D hooks note nothing on a loader thread
 	inline std::atomic<bool> gStoreHooked{ false };
+	// between a save's pre-load and its post-load (SaveLoading): a note that would hold a game object past the old world is not taken
+	inline std::atomic<bool> gSaveLoading{ false };
 	// a placed object's 3D stored by the game's store task (main thread): the object route notes it (ObjectLights.cpp)
 	void NoteObjectStored(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_node) noexcept;
 	// the row that lights this art object (a row's art= line: a hit art, an enchantment's art); fixed after data load, any thread
@@ -145,7 +147,7 @@ namespace Plugin
 	// ------------------------------------------------------------------ CreatureLights.cpp: the lights
 	void                                               InstallLights();                       // data load: a character's two 3D slots and the game's events
 	void                                               DropLights();                          // a game loads, or a new one starts
-	void                                               SaveLoading(bool a_loading) noexcept;  // between a save's pre-load and post-load: nothing noted
+	void                                               SaveLoading(bool a_loading) noexcept;  // between a save's pre-load and post-load: no note holds a game object
 	void                                               LookAround();                          // main thread: light every creature already loaded (after a game loads)
 	void                                               ApplyNow(bool a_othersToo = true);     // main thread: the settings onto every creature now (the menu); false while a slider moves: whose light shows cannot change
 	[[nodiscard]] std::size_t                          LitCount();

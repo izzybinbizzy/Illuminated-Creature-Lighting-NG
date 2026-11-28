@@ -15,6 +15,7 @@
 #include "FadePickerAPI.h"
 
 #include <bit>
+#include <exception>
 
 namespace Plugin
 {
@@ -46,7 +47,7 @@ namespace Plugin
 		Anima::Lighters                            gFound{};
 		std::size_t                                gFiles{ 0 };
 		std::atomic<bool>                          gBlankArt{ false };                           // a row's glow art (blankif=) draws nothing: the menu shows its switch
-		constexpr std::uintmax_t                   kMostFileBytes = std::uintmax_t{ 16 } << 20;  // a creatures or light file past this is passed over
+
 		// gFound and the menu's lists: written on the main thread (a creature met in play adds to them), read by the menu's render thread
 		std::mutex gOthersLock;
 
@@ -131,15 +132,21 @@ namespace Plugin
 				gPicksRead[i].store(settings.picks[i], std::memory_order_relaxed);
 			}
 			for (const auto& path : files) {
-				// no creatures file comes near this: a bigger one would stop the data-load work on memory, so it is named and passed over
-				std::error_code big;
-				if (const auto size = std::filesystem::file_size(path, big); big || size > kMostFileBytes) {
-					SKSE::log::warn("creatures file {}: {} - passed over", Utf8(path.filename()), big ? "not readable" : "past 16 MB");
+				// read line by line at any size; a file that cannot be opened, or whose reading fails part way (its memory included), is
+				// named with its reason and passed over, and the next file is read
+				std::ifstream in(path);
+				if (!in) {
+					SKSE::log::warn("creatures file {}: could not be opened - passed over", Utf8(path.filename()));
 					continue;
 				}
-				std::ifstream in(path);
-				std::size_t   skipped = 0;
-				auto          rows = Anima::ReadCreatures(in, skipped);
+				std::size_t             skipped = 0;
+				std::vector<Anima::Row> rows;
+				try {
+					rows = Anima::ReadCreatures(in, skipped);
+				} catch (const std::exception& e) {
+					SKSE::log::warn("creatures file {}: its reading stopped part way ({}) - passed over", Utf8(path.filename()), e.what());
+					continue;
+				}
 				// a patch the menu did not pick stays out, and a row a picked patch replaces makes way: chosen here, once, at game start
 				const auto read = rows.size();
 				std::erase_if(rows, [&](const Anima::Row& a_row) { return !Anima::PickedIn(a_row, settings); });
@@ -450,13 +457,15 @@ namespace Plugin
 				if (!mod) {
 					continue;
 				}
-				// no light file comes near this: a bigger one would stop the data-load work on memory, so it is named and passed over
-				if (const auto size = it->file_size(one); one || size > kMostFileBytes) {
-					SKSE::log::warn("other mods' lights: {} is {} - passed over", Utf8(rel), one ? "not readable" : "past 16 MB");
+				// read at any size, as Light Placer reads it; a file whose reading fails (its memory included) is named and passed over
+				std::ifstream  in(it->path(), std::ios::binary);
+				nlohmann::json doc;
+				try {
+					doc = nlohmann::json::parse(in, nullptr, false, true);  // a parse error gives a discarded value, never a throw; a comment does not drop the file
+				} catch (const std::exception& e) {
+					SKSE::log::warn("other mods' lights: {} - its reading stopped part way ({}); passed over", Utf8(rel), e.what());
 					continue;
 				}
-				std::ifstream in(it->path(), std::ios::binary);
-				const auto    doc = nlohmann::json::parse(in, nullptr, false, true);  // no exceptions; a comment does not drop the file
 				if (!doc.is_array()) {
 					continue;
 				}

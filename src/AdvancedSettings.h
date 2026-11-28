@@ -12,6 +12,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -21,9 +22,11 @@
 #include <fstream>
 #include <istream>
 #include <map>
+#include <new>
 #include <ostream>
 #include <span>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -31,6 +34,7 @@
 #include <vector>
 
 #include "AdvancedLayout.h"
+#include "SettingsFile.h"
 
 namespace AdvancedSettings
 {
@@ -54,13 +58,11 @@ namespace AdvancedSettings
 		std::vector<std::string> warnings;           // each value that did not read, was clamped, or is no setting
 		std::size_t              read{ 0 };          // the values taken from the file (or files)
 		bool                     complete{ false };  // every knob stood in the file and nothing else did
-		bool                     failed{ false };    // the file could not be read to its end, or is too big: it is never written over
+		bool                     failed{ false };    // the file could not be read whole: it is never written over
 	};
 
-	// what a file of these may hold: far past any real one, so a broken or foreign file is refused before it fills the memory
-	inline constexpr std::uintmax_t kMostFileBytes = 1u << 20;
-	inline constexpr std::size_t    kMostLineChars = 4096;
-	inline constexpr std::size_t    kMostWarnings = 64;
+	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
+	inline constexpr std::size_t kMostWarnings = 64;
 
 	namespace Detail
 	{
@@ -164,10 +166,40 @@ namespace AdvancedSettings
 			index.emplace(Detail::Lower(a_knobs[i].section) + "|" + Detail::Lower(a_knobs[i].key), i);
 			byKey[Detail::Lower(a_knobs[i].key)].push_back(i);
 		}
+		// the whole stream first, then its text as SettingsFile judges it: UTF-16 (Notepad's "Unicode") is turned into UTF-8 and read like
+		// any file, at any size; a read that breaks off, bytes that are no text or a lack of memory fail the file, so it is never written over
+		const auto fail = [&r](std::string a_why) {
+			r.warnings.push_back("the file " + std::move(a_why) + "; it is left as it is");
+			r.complete = false;
+			r.failed = true;
+			return r;
+		};
+		std::string bytes;
+		try {
+			std::array<char, 16384> chunk{};
+			for (;;) {
+				a_in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+				if (const auto got = a_in.gcount(); got > 0) {
+					bytes.append(chunk.data(), static_cast<std::size_t>(got));
+				}
+				if (!a_in) {
+					break;
+				}
+			}
+		} catch (const std::bad_alloc&) {
+			return fail("could not be read: there was not enough memory");
+		} catch (const std::length_error&) {
+			return fail("could not be read: there was not enough memory");
+		}
+		if (!a_in.eof()) {
+			return fail("could not be read to its end");
+		}
+		const auto judged = SettingsFile::Judge(std::move(bytes));
+		if (judged.Unreadable()) {
+			return fail("could not be read: " + judged.why);
+		}
 		std::vector<bool> seen(a_knobs.size(), false);
-		std::string       line, section, shownSection;
-		bool              first = true;
-		std::uintmax_t    bytes = 0;
+		std::string       section, shownSection;
 		// past kMostWarnings lines one more says the rest are not named, so a file of nonsense cannot grow the list without end
 		const auto warn = [&](std::string a_text) {
 			if (r.warnings.size() < kMostWarnings) {
@@ -176,27 +208,14 @@ namespace AdvancedSettings
 				r.warnings.emplace_back("more lines are not settings; they are not named here");
 			}
 		};
-		while (std::getline(a_in, line)) {
-			bytes += line.size() + 1;
-			if (line.size() > kMostLineChars || bytes > kMostFileBytes) {
-				r.warnings.push_back(std::format("a line past {} characters or a file past {} bytes is no settings file; it is left as it is", kMostLineChars, kMostFileBytes));
-				r.complete = false;
-				r.failed = true;
-				return r;
-			}
-			std::string_view l = line;
-			// UTF-16 (Notepad's "Unicode") reads as no setting at all, and a file with none is written over with defaults: it is a
-			// file that could not be read instead, left as it is (a zero byte is in no UTF-8 settings file)
-			if ((first && (l.starts_with("\xFF\xFE") || l.starts_with("\xFE\xFF"))) || l.find('\0') != std::string_view::npos) {
-				r.warnings.emplace_back("the file is saved as UTF-16 (\"Unicode\"); it is read only as UTF-8 and left as it is");
-				r.complete = false;
-				r.failed = true;
-				return r;
-			}
-			if (first && l.starts_with("\xEF\xBB\xBF")) {
-				l.remove_prefix(3);
-			}
-			first = false;
+		std::string_view rest = judged.text;
+		if (rest.starts_with("\xEF\xBB\xBF")) {
+			rest.remove_prefix(3);
+		}
+		while (!rest.empty()) {
+			const auto       cut = rest.find('\n');
+			std::string_view l = rest.substr(0, cut);
+			rest = cut == std::string_view::npos ? std::string_view{} : rest.substr(cut + 1);
 			const auto t = Detail::Trim(l.substr(0, l.find_first_of(";#")));
 			if (t.empty()) {
 				continue;
@@ -248,14 +267,6 @@ namespace AdvancedSettings
 			}
 			r.values[i] = v;
 			++r.read;
-		}
-		// the loop ends at the file's end, or where a read broke off: then the values past it were never seen, so the file is not whole
-		// and must not be written over with defaults in their place
-		if (!a_in.eof()) {
-			r.warnings.emplace_back("the file could not be read to its end; it is left as it is");
-			r.complete = false;
-			r.failed = true;
-			return r;
 		}
 		r.complete = r.complete && std::ranges::all_of(seen, [](bool a_b) { return a_b; });
 		return r;
@@ -323,12 +334,13 @@ namespace AdvancedSettings
 			if (!std::filesystem::exists(a_path, look) && !look) {
 				return;
 			}
-			const auto    size = look ? std::uintmax_t{ 0 } : std::filesystem::file_size(a_path, look);
+			// a folder or anything else in the file's place is there but no file to read
+			const bool    file = !look && std::filesystem::is_regular_file(a_path, look);
 			std::ifstream in;
-			if (!look && size <= kMostFileBytes) {
+			if (file && !look) {
 				in.open(a_path, std::ios::binary);
 			}
-			if (look || size > kMostFileBytes || !in) {
+			if (!file || look || !in) {
 				a_into.warnings.push_back(std::format("{} could not be read; it is left as it is", a_path.filename().string()));
 				a_into.complete = false;
 				a_into.failed = true;

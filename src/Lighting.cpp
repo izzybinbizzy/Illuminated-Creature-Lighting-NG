@@ -60,7 +60,7 @@ namespace Plugin
 		return gLightLimitFix.load();
 	}
 
-	// the optional Bottled Shaders Shadows download is only this marker file (his checklist 761): with it a creature's body glow casts a
+	// the optional Bottled Shaders Shadows download is only this marker file: with it a creature's body glow casts a
 	// shadow (CreatureLights.cpp). Open Shaders' Promote makes every light a caster by itself. RELight's HandLights.cpp ShadowPatch way
 	bool ShadowPatch()
 	{

@@ -736,8 +736,8 @@ namespace Anima
 		bool                          flicker{ true };
 		bool                          deathFade{ true };
 		bool                          surge{ true };
-		bool                          noticed{ false };       // a creature's lights wait until it notices the player (his ask), off by default
-		bool                          noticeFlicker{ true };  // with dark until noticed, a light flickers once it has faded up (his ask), on by default
+		bool                          noticed{ false };       // a creature's lights wait until it notices the player, off by default
+		bool                          noticeFlicker{ true };  // with dark until noticed, a light flickers once it has faded up, on by default
 		bool                          noGlowUndead{ false };  // rows whose glow art a replacer emptied are lit anyway, off by default
 		std::array<bool, kOthers>     theirs{};               // that mod's creatures keep its own light, ours off on them
 		std::array<bool, kExtraCount> extras{ AllOn<kExtraCount>() };

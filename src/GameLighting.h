@@ -1,5 +1,5 @@
 #pragma once
-// Which lighting the game draws with - found once, at data load, never picked by the player (his word). ONE copy for every
+// Which lighting the game draws with - found once, at data load, never picked by the player. ONE copy for every
 // lighting plugin of ours (Tools\Shared Plugin Code, shared.json); each plugin's own Lighting.cpp keeps only its rulings.
 //
 //   Community Shaders   CommunityShaders.dll loaded (Bottled Shaders and Open Shaders keep the name). Light Limit Fix then reads the

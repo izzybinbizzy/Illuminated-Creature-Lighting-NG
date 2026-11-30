@@ -80,7 +80,7 @@ namespace GameLighting
 	namespace Detail
 	{
 		// whether a shader's CODE names a_word: text in // and /* */ comments is left out, so a note such as "InverseSquare is not
-		// supported" in a linear shader never turns inverse square on (CodeRabbit on the core's PR 1). Game-free
+		// supported" in a linear shader never turns inverse square on. Game-free
 		[[nodiscard]] inline bool CodeHolds(std::string_view a_text, std::string_view a_word)
 		{
 			std::string code;

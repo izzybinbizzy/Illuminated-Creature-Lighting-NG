@@ -46,7 +46,7 @@ namespace Plugin
 		std::unordered_map<std::string, ClaimFile> gClaimFiles;
 		Anima::Lighters                            gFound{};
 		std::size_t                                gFiles{ 0 };
-		std::atomic<bool>                          gBlankArt{ false };                           // a row's glow art (blankif=) draws nothing: the menu shows its switch
+		std::atomic<bool>                          gBlankArt{ false };  // a row's glow art (blankif=) draws nothing: the menu shows its switch
 
 		// gFound and the menu's lists: written on the main thread (a creature met in play adds to them), read by the menu's render thread
 		std::mutex gOthersLock;

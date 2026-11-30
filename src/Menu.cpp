@@ -325,8 +325,11 @@ namespace Plugin
 			return;
 		}
 		MenuStyle::gTheme = MenuStyle::MakeTheme(0x6FE3B4);
-		SKSEMenuFramework::SetSection(Translation::MenuName("Illuminated - Creature Lighting NG"));
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Settings"), LightKit::GuardedDraw<RenderSettings>);
+		// on the main thread, where the page names are read off the game's translator
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName("Illuminated - Creature Lighting NG"));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Settings"), LightKit::GuardedDraw<RenderSettings>);
+		});
 		gTestWindow = SKSEMenuFramework::AddWindow(DrawTestWindow, false);
 		SKSE::log::info("settings page added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}

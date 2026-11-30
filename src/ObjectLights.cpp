@@ -35,8 +35,8 @@ namespace Plugin
 
 		struct Noted
 		{
-			RE::FormID                    id{ 0 };
-			bool                          on{ false };
+			RE::FormID id{ 0 };
+			bool       on{ false };
 			// only a queued load's body where no store call is hooked (SE / VR): the game stores it later and says nothing. Every other note
 			// is by form id alone, and the task reads the body the game stored
 			RE::NiPointer<RE::NiAVObject> node;

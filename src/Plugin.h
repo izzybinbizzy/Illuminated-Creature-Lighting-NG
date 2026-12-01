@@ -126,8 +126,8 @@ namespace Plugin
 	inline constexpr std::size_t kSpellSiteBytes = 6 * 14;
 	// the call that sets a splash's copy up (CreatureLights.cpp InstallImpactCopied), one 5-byte call
 	inline constexpr std::size_t kImpactSiteBytes = 14;
-	// the two calls into TESObjectREFR::Store3D a queued load is finished by (CreatureLights.cpp InstallStoreSite, AE), two 5-byte calls
-	inline constexpr std::size_t kStoreSiteBytes = 2 * 14;
+	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite, AE), one 5-byte call
+	inline constexpr std::size_t kStoreSiteBytes = 14;
 	// set once at data load when that call is hooked: a queued load's body is then noted on the main thread at its store, and the two
 	// Load3D hooks note nothing on a loader thread
 	inline std::atomic<bool> gStoreHooked{ false };
@@ -151,14 +151,15 @@ namespace Plugin
 	void                                               LookAround();                          // main thread: light every creature already loaded (after a game loads)
 	void                                               ApplyNow(bool a_othersToo = true);     // main thread: the settings onto every creature now (the menu); false while a slider moves: whose light shows cannot change
 	[[nodiscard]] std::size_t                          LitCount();
-	[[nodiscard]] nlohmann::json                       LitReport();          // main thread: every creature lit now and its lights (DevBench)
-	[[nodiscard]] std::uint32_t                        LitAbilitiesNoted();  // how many applied abilities that carry a light the game's event announced (DevBench)
-	[[nodiscard]] std::uint32_t                        LightsHungAgain();    // how many creatures were still lit when a loading screen ended (DevBench)
-	[[nodiscard]] std::uint32_t                        CastLightsPutOut();   // how many casting lights a creature left up as its 3D went were put out (DevBench)
-	[[nodiscard]] std::size_t                          ArtLitCount();        // how many art objects carry a light of ours now (DevBench)
-	[[nodiscard]] std::size_t                          ImpactLitCount();     // how many impact particles were judged and not yet ended (DevBench)
-	[[nodiscard]] std::pair<std::uint64_t, RE::FormID> ImpactSeen();         // particles the impact hook looked at, the last one's impact record (DevBench)
-	[[nodiscard]] std::vector<std::string>             ImpactModelsSeen();   // the newest model names of particles no row's impact record named (DevBench)
+	[[nodiscard]] nlohmann::json                       LitReport();                    // main thread: every creature lit now and its lights (DevBench)
+	[[nodiscard]] std::uint32_t                        LitAbilitiesNoted();            // how many applied abilities that carry a light the game's event announced (DevBench)
+	[[nodiscard]] std::uint32_t                        LightsHungAgain();              // how many creatures were still lit when a loading screen ended (DevBench)
+	[[nodiscard]] std::uint32_t                        CastLightsPutOut();             // how many casting lights a creature left up as its 3D went were put out (DevBench)
+	[[nodiscard]] std::uint32_t                        StoresSeen(bool a_mainThread);  // creatures whose stored 3D the store hook saw, per thread (DevBench)
+	[[nodiscard]] std::size_t                          ArtLitCount();                  // how many art objects carry a light of ours now (DevBench)
+	[[nodiscard]] std::size_t                          ImpactLitCount();               // how many impact particles were judged and not yet ended (DevBench)
+	[[nodiscard]] std::pair<std::uint64_t, RE::FormID> ImpactSeen();                   // particles the impact hook looked at, the last one's impact record (DevBench)
+	[[nodiscard]] std::vector<std::string>             ImpactModelsSeen();             // the newest model names of particles no row's impact record named (DevBench)
 	// main thread: a light of ours dressed from its row, the settings and the player's picked color (the object lights share it)
 	void DressRowLight(RE::NiPointLight* a_light, std::size_t a_row, const Anima::Settings& a_s);
 

@@ -190,6 +190,16 @@ namespace Plugin
 				TakeOff(object, scene);
 				object.told.reset();
 			}
+			// the objects that came with a save load were stored with no note (none is taken off the main thread while a save loads), so
+			// every loaded reference a row names is taken here once, at the loading screen's end, as LookAtEveryone does for creatures
+			if (auto* tes = RE::TES::GetSingleton()) {
+				tes->ForEachReference([](RE::TESObjectREFR* a_ref) {
+					if (const auto row = a_ref && a_ref->Get3D() ? RowOfBase(a_ref->GetBaseObject()) : std::nullopt) {
+						gObjects[a_ref->GetFormID()].row = *row;
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
 			Pick(SettingsNow());
 		}
 

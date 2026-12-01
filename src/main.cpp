@@ -32,11 +32,8 @@
 //   Menu.cpp            the SKSE Menu Framework page        DevBench.cpp  DevBench's inspect and control (optional)
 //   LightKit.h, LightMath.h, Pulse.h, MenuStyle.h, Translation.h, RuntimeGuard.h, DevBenchGlue.h, SKSEMenuFramework.h, FadePickerAPI.h,
 //                       DevBenchAPI.*: shared word for word with our other plugins (master: Tools\Shared Plugin Code)
-//   FloorLightFix.*, FloorLightMath.h, FloorLightChecks.h
-//                       the Floor Light Fix, shared the same way: a light the game takes out of the scene stops lighting the floor
-//   tests\testanima.cpp the off-game tests of AnimaMath.h and FloorLightMath.h
+//   tests\testanima.cpp the off-game tests of AnimaMath.h
 
-#include "FloorLightFix.h"
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
@@ -119,8 +116,7 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// the trampoline holds the six spell-light call sites (SpellLights.cpp; the casting art's is AE only), a splash's copy call and the
-	// store call (CreatureLights.cpp; the store is AE only) and the Floor Light Fix's two (Skyrim 1.6.1170 only); none on VR, where none
-	// is installed - each game asks for what it writes
+	// store call (CreatureLights.cpp; the store is AE only); none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
 	using Plugin::kImpactSiteBytes;
 	using Plugin::kSpellSiteBytes;
@@ -128,19 +124,15 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	constexpr std::size_t kAeOnlySpellSiteBytes = 14;
 	const bool            vr = REL::Module::IsVR();
 	const bool            ae = REL::Module::IsAE();
-	const bool            ae1170 = ae && REL::Module::get().version() == REL::Version{ 1, 6, 1170, 0 };
 	info.trampoline = !vr;
-	info.trampolineSize = vr     ? 0 :
-	                      ae1170 ? FloorLightFix::kTrampolineBytes + kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes :
-	                      ae     ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes :
-	                               kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes;
+	info.trampolineSize = vr ? 0 :
+	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes :
+	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {
 		return true;
 	}
-	// installed only by the first of our mods that carries it; every later copy finds its sites taken and stands down
-	FloorLightFix::Install();
 	// the start line is the only work here that can throw (low memory): it never leaves the plugin
 	try {
 		const auto* decl = SKSE::PluginDeclaration::GetSingleton();

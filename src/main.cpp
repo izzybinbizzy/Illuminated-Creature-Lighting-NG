@@ -35,7 +35,7 @@
 //   tests\testanima.cpp the off-game tests of AnimaMath.h
 
 #include "Plugin.h"
-#include "LingeringLightCheck.h"
+#include "FloorLightFix.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
 #include "StreamRows.h"
@@ -65,8 +65,6 @@ namespace
 	{
 		try {
 			Po3Tweaks::Judge(Anima::kAdvancedTitle);  // the mod's name; before any creatures file names a record by editor ID
-			// Lingering Light Fix is required too: the log line, and one box without it
-			LingeringLightCheck::Judge(Anima::kAdvancedTitle);
 			LoadEverything();
 			WarnIfNoLightPlacer(Anima::kAdvancedTitle);  // after the lighting is found
 			// as a task: ENB Lights For Effect Shaders gives the shaders their light in its own data-load pass, which must have run first
@@ -119,7 +117,8 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// the trampoline holds the six spell-light call sites (SpellLights.cpp; the casting art's is AE only), a splash's copy call and the
-	// store call (CreatureLights.cpp; the store is AE only); none on VR, where none is installed - each game asks for what it writes
+	// store call (CreatureLights.cpp; the store is AE only) and the shared Floor Light Fix's (AE 2 x 14, 1.5.97 its drain call alone);
+	// none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
 	using Plugin::kImpactSiteBytes;
 	using Plugin::kSpellSiteBytes;
@@ -129,13 +128,15 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	const bool            ae = REL::Module::IsAE();
 	info.trampoline = !vr;
 	info.trampolineSize = vr ? 0 :
-	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes :
-	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes;
+	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + FloorLightFix::kTrampolineBytes :
+	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + FloorLightFix::kTrampolineBytes - 14;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {
 		return true;
 	}
+	// installed only by the first of our mods that carries it; every later copy finds its sites taken and stands down
+	FloorLightFix::Install();
 	// the start line is the only work here that can throw (low memory): it never leaves the plugin
 	try {
 		const auto* decl = SKSE::PluginDeclaration::GetSingleton();

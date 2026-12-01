@@ -1218,7 +1218,7 @@ namespace Plugin
 			static RE::NiAVObject* thunk(RE::Character* a_this, bool a_background)
 			{
 				auto* node = func(a_this, a_background);
-				// a queued load's body is noted at its store on the main thread where that call is hooked (StoreEvent): nothing here then.
+				// a queued load's body is noted at its store, on any thread, where that call is hooked (StoreEvent): nothing here then.
 				// A load that is not queued is stored before the task runs, so its note carries only the id; a queued one where no store
 				// call is hooked (SE / VR) carries its body, and not while a save loads (the post-load look round takes it from its store)
 				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
@@ -1237,7 +1237,8 @@ namespace Plugin
 		// callers stored it - a placed creature's queued load passes neither task call (13005 +0x24, 13015 +0xBD). A creature is noted on
 		// any thread by its id alone after the game's call (Load3D's way for a load that is not queued), never off the main thread while a
 		// save loads; a row's object the same way. Each thread's count reads in devbench. 19731 reads no third or fourth register and
-		// Store3D uses no return (read in the exe)
+		// Store3D uses no return (read in the exe). Every reference passes here, statics too, so the table reads that rule one out come
+		// first; the notes themselves are guarded
 		struct StoreEvent
 		{
 			static void thunk(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_node)
@@ -1246,22 +1247,22 @@ namespace Plugin
 				if (!a_ref || !a_node) {
 					return;
 				}
+				auto* actor = a_ref->As<RE::Character>();
+				if (actor ? !CouldLight(actor) : !ObjectCouldLight(a_ref)) {
+					return;
+				}
 				const bool main = REX::W32::GetCurrentThreadId() == gMainThread;
 				if (!main && gSaveLoading.load(std::memory_order_acquire)) {
 					return;
 				}
-				Guarded("a body stored", [a_ref, a_node, main]() {
-					if (auto* actor = a_ref->As<RE::Character>()) {
-						if (CouldLight(actor)) {
-							++gStoresSeen[main ? 0 : 1];
-							const auto id = actor->GetFormID();
-							// stored already: the task reads it off the actor, so the note holds nothing
-							Note([id]() { gNoted.loaded.push_back({ id, true, {} }); });
-						}
-						return;
-					}
-					NoteObjectStored(a_ref, a_node);
-				});
+				if (!actor) {
+					NoteObjectStored(a_ref);
+					return;
+				}
+				++gStoresSeen[main ? 0 : 1];
+				const auto id = actor->GetFormID();
+				// stored already: the task reads it off the actor, so the note holds nothing
+				Note([id]() { gNoted.loaded.push_back({ id, true, {} }); });
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -1687,13 +1688,13 @@ namespace Plugin
 			SKSE::log::info("impact rows: a splash is lit at the call that sets its copy up (+0x{:X} in the exe)", site - REL::Module::get().base());
 		}
 
-		// Store3D's one call into its loaded event (AE: 19730 +0x106 -> 19731, the Signatures rows), checked before it is written; the
-		// Load3D hooks stop noting a queued load only when it is in. SE's ids are not read here and VR takes no trampoline, so both keep
-		// noting a queued load at Load3D
+		// Store3D's one call into its loaded event (1.6.1170: 19730 +0x106 -> 19731, the Signatures rows), checked before it is written;
+		// the Load3D hooks stop noting a queued load only when it is in. Only the build whose site was read and tested takes it, judged
+		// before any id is looked up (a missing id would stop the game); SE, VR and other AE builds keep noting a queued load at Load3D
 		void InstallStoreSite()
 		{
-			if (!REL::Module::IsAE()) {
-				SKSE::log::info("bodies: noted at Load3D (the store call is read for AE only)");
+			if (!REL::Module::IsAE() || REL::Module::get().version() != REL::Version{ 1, 6, 1170, 0 }) {
+				SKSE::log::info("bodies: noted at Load3D (the store call is read and tested on 1.6.1170 only)");
 				return;
 			}
 			auto&        trampoline = SKSE::GetTrampoline();
@@ -1712,7 +1713,7 @@ namespace Plugin
 			}
 			StoreEvent::func = trampoline.write_call<5>(site, StoreEvent::thunk);
 			gStoreHooked = true;
-			SKSE::log::info("bodies: a queued load is noted at its store on the main thread (Store3D's event call, +0x{:X} in the exe)",
+			SKSE::log::info("bodies: a queued load is noted at its store, on any thread (Store3D's event call, +0x{:X} in the exe)",
 				site - REL::Module::get().base());
 		}
 	}
@@ -1757,6 +1758,12 @@ namespace Plugin
 	void SaveLoading(bool a_loading) noexcept
 	{
 		gSaveLoading.store(a_loading, std::memory_order_release);
+		if (a_loading) {
+			// devbench's store counts are per loaded game
+			for (auto& seen : gStoresSeen) {
+				seen.store(0);
+			}
+		}
 	}
 
 	void DropLights()

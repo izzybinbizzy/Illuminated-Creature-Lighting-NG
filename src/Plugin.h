@@ -128,13 +128,15 @@ namespace Plugin
 	inline constexpr std::size_t kImpactSiteBytes = 14;
 	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite, AE), one 5-byte call
 	inline constexpr std::size_t kStoreSiteBytes = 14;
-	// set once at data load when that call is hooked: a queued load's body is then noted on the main thread at its store, and the two
-	// Load3D hooks note nothing on a loader thread
+	// set once at data load when that call is hooked: a queued load's body is then noted at its store, on any thread, and the two
+	// Load3D hooks note no queued load
 	inline std::atomic<bool> gStoreHooked{ false };
 	// between a save's pre-load and its post-load (SaveLoading): a note that would hold a game object past the old world is not taken
 	inline std::atomic<bool> gSaveLoading{ false };
-	// a placed object's 3D stored by the game's store task (main thread): the object route notes it (ObjectLights.cpp)
-	void NoteObjectStored(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_node) noexcept;
+	// any thread: a row names this reference's base and the object route is armed (two reads; the store hook's first test)
+	[[nodiscard]] bool ObjectCouldLight(RE::TESObjectREFR* a_ref) noexcept;
+	// a placed object's 3D stored, on any thread: the object route notes its id (ObjectLights.cpp)
+	void NoteObjectStored(RE::TESObjectREFR* a_ref) noexcept;
 	// the row that lights this art object (a row's art= line: a hit art, an enchantment's art); fixed after data load, any thread
 	[[nodiscard]] std::optional<std::size_t> ArtRow(const RE::BGSArtObject* a_art);
 	[[nodiscard]] bool                       AnyArtRows();

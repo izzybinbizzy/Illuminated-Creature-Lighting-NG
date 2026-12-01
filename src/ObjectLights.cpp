@@ -272,7 +272,7 @@ namespace Plugin
 			static RE::NiAVObject* thunk(RE::TESObjectREFR* a_this, bool a_background)
 			{
 				auto* node = func(a_this, a_background);
-				// a queued load is noted at its store on the main thread where that call is hooked (CreatureLights.cpp Store3DSite). One that
+				// a queued load is noted at its store, on any thread, where that call is hooked (CreatureLights.cpp StoreEvent). One that
 				// is not queued is stored before the task runs: its id alone. A queued one with no store hook (SE / VR) carries its body, but
 				// not while a save loads (a carried old body would outlive its world; the loading screen's end lights every object again)
 				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
@@ -387,11 +387,15 @@ namespace Plugin
 		gArmed = true;
 	}
 
-	void NoteObjectStored(RE::TESObjectREFR* a_ref, RE::NiAVObject*) noexcept
+	bool ObjectCouldLight(RE::TESObjectREFR* a_ref) noexcept
 	{
-		if (gArmed.load(std::memory_order_relaxed) && RowOfBase(a_ref->GetBaseObject())) {
-			Note(a_ref->GetFormID(), true, nullptr);  // stored already: the task reads it off the reference
-		}
+		return a_ref && gArmed.load(std::memory_order_relaxed) && RowOfBase(a_ref->GetBaseObject()).has_value();
+	}
+
+	void NoteObjectStored(RE::TESObjectREFR* a_ref) noexcept
+	{
+		// stored already: the task reads it off the reference
+		Note(a_ref->GetFormID(), true, nullptr);
 	}
 
 	void DropObjectLights()

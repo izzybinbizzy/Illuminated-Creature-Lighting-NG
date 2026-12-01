@@ -147,6 +147,11 @@ namespace Plugin
 					SKSE::log::warn("creatures file {}: its reading stopped part way ({}) - passed over", Utf8(path.filename()), e.what());
 					continue;
 				}
+				// a read error ends getline as quietly as the file's end does: only the stream's bad bit tells them apart
+				if (in.bad()) {
+					SKSE::log::warn("creatures file {}: its reading stopped part way (a read error) - passed over", Utf8(path.filename()));
+					continue;
+				}
 				// a patch the menu did not pick stays out, and a row a picked patch replaces makes way: chosen here, once, at game start
 				const auto read = rows.size();
 				std::erase_if(rows, [&](const Anima::Row& a_row) { return !Anima::PickedIn(a_row, settings); });

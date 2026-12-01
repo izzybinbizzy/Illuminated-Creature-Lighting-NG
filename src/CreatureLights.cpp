@@ -103,11 +103,20 @@ namespace Plugin
 		{
 			RE::NiPointer<RE::NiPointLight> light;
 			RE::NiPointer<RE::BSLight>      bs;
-			std::size_t                     row{ 0 };  // its row, kept so a settings change re-dresses or re-hangs it
+			std::size_t                     row{ 0 };    // its row, kept so a settings change re-dresses or re-hangs it
+			std::uint64_t                   claim{ 0 };  // which claim of this particle's address it is: a note of an earlier particle there is dropped
+		};
+		// a claimed particle whose light is hung later (its update ran off the main thread, or a settings change re-hangs it)
+		struct ImpactHang
+		{
+			const RE::BSTempEffectParticle* particle{ nullptr };
+			std::size_t                     row{ 0 };
+			std::uint64_t                   claim{ 0 };
 		};
 		std::mutex                                                     gImpactLock;
 		std::unordered_map<const RE::BSTempEffectParticle*, ImpactOne> gImpactLit;  // under gImpactLock; no light = judged, nothing hung
 		std::atomic<std::size_t>                                       gImpactCount{ 0 };
+		std::atomic<std::uint64_t>                                     gImpactClaims{ 0 };
 		// the main thread, recorded at install (data load runs on it): a particle updated anywhere else has its light hung by the task
 		std::uint32_t              gMainThread{ 0 };
 		std::atomic<std::uint64_t> gImpactSeen{ 0 };        // splashes whose copy the game set up while an impact row exists
@@ -404,24 +413,26 @@ namespace Plugin
 		}
 
 		// any thread: the particle is judged once - an entry with its row claims it, and its end (Detach, a free) clears the entry
-		[[nodiscard]] bool ClaimImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row)
+		[[nodiscard]] std::optional<std::uint64_t> ClaimImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row)
 		{
+			const auto       claim = gImpactClaims.fetch_add(1, std::memory_order_relaxed) + 1;
 			std::scoped_lock l{ gImpactLock };
-			const bool       claimed = gImpactLit.try_emplace(a_particle, ImpactOne{ {}, {}, a_row }).second;
+			const bool       claimed = gImpactLit.try_emplace(a_particle, ImpactOne{ {}, {}, a_row, claim }).second;
 			gImpactCount = gImpactLit.size();
-			return claimed;
+			return claimed ? std::optional<std::uint64_t>(claim) : std::nullopt;
 		}
 
 		// main thread: one light of its row on a claimed particle still in the world; a particle that ended meanwhile (its entry cleared, or its
 		// copy no longer in the scene) gets none, and one that ends while the light is made has it taken off at once
-		void HangImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row)
+		void HangImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row, std::uint64_t a_claim)
 		{
 			// the copy is read under the lock its end takes the entry out under: the detach and the free clear the entry before the game lets go
-			// of the copy, so a copy read here is held by us from then on, or never read
+			// of the copy, so a copy read here is held by us from then on, or never read. Only this claim's entry counts: an ended particle's
+			// address can be a new particle's by the time its note is read
 			RE::NiPointer<RE::NiAVObject> object;
 			{
 				std::scoped_lock l{ gImpactLock };
-				if (!gImpactLit.contains(a_particle)) {
+				if (const auto it = gImpactLit.find(a_particle); it == gImpactLit.end() || it->second.claim != a_claim) {
 					return;
 				}
 				object = a_particle->particleObject;
@@ -440,7 +451,7 @@ namespace Plugin
 				Dress(light, row, RowStrength(row, s), s, std::nullopt);
 				RE::NiPointer<RE::BSLight> bs(LightKit::Hang(node, light, scene, 1.0f, true));
 				if (bs) {
-					one = { RE::NiPointer<RE::NiPointLight>(light), bs, a_row };
+					one = { RE::NiPointer<RE::NiPointLight>(light), bs, a_row, a_claim };
 				}
 			}
 			if (!one.bs) {
@@ -448,7 +459,7 @@ namespace Plugin
 			}
 			{
 				std::scoped_lock l{ gImpactLock };
-				if (const auto it = gImpactLit.find(a_particle); it != gImpactLit.end()) {
+				if (const auto it = gImpactLit.find(a_particle); it != gImpactLit.end() && it->second.claim == a_claim) {
 					// two hang tasks for one particle (a settings change re-hung it between them): one tracked light, never two
 					TakeImpact(it->second, scene);
 					it->second = std::move(one);
@@ -462,8 +473,8 @@ namespace Plugin
 		// row no longer shows, or hung when its row shows now and it had none (the game sets each splash's copy up only once)
 		void RedressImpacts(const Anima::Settings& a_s)
 		{
-			auto*                                                                scene = LightKit::Scene();
-			std::vector<std::pair<const RE::BSTempEffectParticle*, std::size_t>> hang;
+			auto*                   scene = LightKit::Scene();
+			std::vector<ImpactHang> hang;
 			{
 				std::scoped_lock l{ gImpactLock };
 				for (auto& [particle, one] : gImpactLit) {
@@ -472,16 +483,18 @@ namespace Plugin
 						Dress(one.light.get(), Rows()[one.row], RowStrength(Rows()[one.row], a_s), a_s, std::nullopt);
 					} else if (one.light) {
 						const auto row = one.row;
+						const auto claim = one.claim;
 						TakeImpact(one, scene);
 						one.row = row;
+						one.claim = claim;
 					} else if (shows) {
-						hang.emplace_back(particle, one.row);
+						hang.push_back({ particle, one.row, one.claim });
 					}
 				}
 			}
 			// HangImpact reads each particle only under the lock, and only while its entry stands
-			for (const auto& [particle, row] : hang) {
-				HangImpact(particle, row);
+			for (const auto& h : hang) {
+				HangImpact(h.particle, h.row, h.claim);
 			}
 		}
 
@@ -938,9 +951,9 @@ namespace Plugin
 			std::vector<std::uint32_t>              artOn, artOff;  // art effects whose art a row names: started, ended (their ids)
 			std::vector<ImpactOne>                  impactGone;     // an impact's light whose particle ended: taken off the scene here
 			// a claimed particle whose update ran off the main thread, held until its light is hung here
-			std::vector<std::pair<const RE::BSTempEffectParticle*, std::size_t>> impactHang;
-			std::vector<std::pair<RE::FormID, RE::FormID>>                       worn;       // id, the ability's effect that carries a light
-			std::vector<std::pair<RE::FormID, bool>>                             furniture;  // id, true = got up (AsleepUndead)
+			std::vector<ImpactHang>                        impactHang;
+			std::vector<std::pair<RE::FormID, RE::FormID>> worn;       // id, the ability's effect that carries a light
+			std::vector<std::pair<RE::FormID, bool>>       furniture;  // id, true = got up (AsleepUndead)
 			// a casting light still up when its caster's 3D went: the game leaves it in the scene with nobody there
 			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>> castLights;
 			bool                                                           pick{ false };  // her cell changed, or a creature finished dying
@@ -1063,18 +1076,18 @@ namespace Plugin
 			if (!gNoted.any.exchange(false)) {
 				return;
 			}
-			const LightKit::Cost::Scope                                          cost(kCostSlot, "creature events");
-			const auto                                                           s = SettingsNow();
-			std::vector<Loaded>                                                  loaded;
-			std::vector<RE::FormID>                                              died, cast, calm, art;
-			std::vector<std::pair<RE::FormID, bool>>                             furniture;
-			std::vector<std::pair<RE::FormID, int>>                              notice;
-			std::vector<std::pair<RE::FormID, RE::FormID>>                       worn;
-			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>>       castLights;
-			std::vector<std::uint32_t>                                           artOn, artOff;
-			std::vector<ImpactOne>                                               impactGone;
-			std::vector<std::pair<const RE::BSTempEffectParticle*, std::size_t>> impactHang;
-			bool                                                                 pick = false;
+			const LightKit::Cost::Scope                                    cost(kCostSlot, "creature events");
+			const auto                                                     s = SettingsNow();
+			std::vector<Loaded>                                            loaded;
+			std::vector<RE::FormID>                                        died, cast, calm, art;
+			std::vector<std::pair<RE::FormID, bool>>                       furniture;
+			std::vector<std::pair<RE::FormID, int>>                        notice;
+			std::vector<std::pair<RE::FormID, RE::FormID>>                 worn;
+			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>> castLights;
+			std::vector<std::uint32_t>                                     artOn, artOff;
+			std::vector<ImpactOne>                                         impactGone;
+			std::vector<ImpactHang>                                        impactHang;
+			bool                                                           pick = false;
 			{
 				std::scoped_lock l{ gNoted.lock };
 				loaded.swap(gNoted.loaded);
@@ -1113,8 +1126,8 @@ namespace Plugin
 			for (auto& one : impactGone) {
 				TakeImpact(one, LightKit::Scene());
 			}
-			for (const auto& [particle, row] : impactHang) {
-				HangImpact(particle, row);
+			for (const auto& h : impactHang) {
+				HangImpact(h.particle, h.row, h.claim);
 			}
 			Arrivals                             arrivals;
 			std::optional<LightKit::Cost::Scope> loadedCost;
@@ -1226,7 +1239,13 @@ namespace Plugin
 				if (node && !(a_background && hooked) && !(carry && gSaveLoading.load(std::memory_order_acquire)) && CouldLight(a_this)) {
 					const auto                    id = a_this->GetFormID();
 					RE::NiPointer<RE::NiAVObject> body(carry ? node : nullptr);
-					Note([id, &body]() { gNoted.loaded.push_back({ id, true, std::move(body) }); });
+					Note([id, carry, &body]() {
+						// read again under gNoted.lock, the lock a save's pre-load clears the notes under: a body carried past it would outlive its world
+						if (carry && gSaveLoading.load(std::memory_order_acquire)) {
+							return;
+						}
+						gNoted.loaded.push_back({ id, true, std::move(body) });
+					});
 				}
 				return node;
 			}
@@ -1428,13 +1447,17 @@ namespace Plugin
 				return;
 			}
 			// a save loading: nothing is claimed or hung, so no light of ours waits on a release whose note would be dropped
-			if (gSaveLoading.load(std::memory_order_acquire) || !ClaimImpact(a_this, *row)) {
+			if (gSaveLoading.load(std::memory_order_acquire)) {
+				return;
+			}
+			const auto claim = ClaimImpact(a_this, *row);
+			if (!claim) {
 				return;
 			}
 			if (REX::W32::GetCurrentThreadId() == gMainThread) {
-				HangImpact(a_this, *row);
+				HangImpact(a_this, *row, *claim);
 			} else {
-				Note([a_this, row]() { gNoted.impactHang.emplace_back(a_this, *row); });
+				Note([a_this, row, claim]() { gNoted.impactHang.push_back({ a_this, *row, *claim }); });
 			}
 		}
 

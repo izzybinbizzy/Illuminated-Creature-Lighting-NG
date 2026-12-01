@@ -57,8 +57,12 @@ namespace Plugin
 
 		// written at data load before any hook goes in; read from loader threads
 		std::unordered_map<RE::FormID, std::size_t> gInFiles;  // a base record -> its place in gTargets
-		std::vector<LightKit::Relaxed<bool>>        gCull;     // by that place: its row is off, so RE::Light's lights on it go out
-		LightKit::Relaxed<bool>                     gAnyCull{ false };
+		// RE::Light runs: it keys a magic light by its record's id masked to the low 24 bits (its LightData.cpp 328), which a light of
+		// ours made in memory (a generated 0xFF id, the Signatures row 14593 +0x149) shares with other plugins' records, and drops one it
+		// has no config for (its disableLights.cpp) - so a record no file of ours names keeps its own light
+		bool                                 gReLightRuns{ false };
+		std::vector<LightKit::Relaxed<bool>> gCull;  // by that place: its row is off, so RE::Light's lights on it go out
+		LightKit::Relaxed<bool>              gAnyCull{ false };
 		// any creature switched off, set at every settings change; every light of ours a record slot can point at, written at data load;
 		// the spell lights culled on switched-off casters (projectiles, explosions, hazards, casting lights, beam row lights)
 		LightKit::Relaxed<bool>                      gAnyCreatureOff{ false };
@@ -371,9 +375,12 @@ namespace Plugin
 			if (!REX::W32::GetModuleHandleA("ReLight.dll")) {
 				return;
 			}
+			gReLightRuns = true;
 			ConfigKeys ours;
 			ReadConfigs(true, ours);
 			if (ours.keys.empty() && ours.bases.empty()) {
+				SKSE::log::warn("creature spells: RE::Light runs and no RE::Light file of ours is there - the {} record(s) keep their own light",
+					gTargets.size());
 				return;
 			}
 			ConfigKeys others;
@@ -389,8 +396,10 @@ namespace Plugin
 					gInFiles.try_emplace(t.record->GetFormID(), i);
 				}
 			}
-			SKSE::log::info("creature spells: RE::Light runs with our files: {} record(s) lit by them, {} also named by another mod's file (never culled)",
-				gInFiles.size(), shared);
+			SKSE::log::info(
+				"creature spells: RE::Light runs with our files: {} record(s) lit by them, {} also named by another mod's file (never culled), "
+				"{} named by none keep their own light",
+				gInFiles.size(), shared, gTargets.size() - gInFiles.size());
 		}
 
 		// the record hooks, after RE::Light's (theirs at plugin load, these at data load): its files' lights culled where a row is off, and a
@@ -704,7 +713,7 @@ namespace Plugin
 				gCull[i] = cull;
 				anyCull = anyCull || cull;
 			}
-			const bool ours = shown && !t.inFiles;
+			const bool ours = shown && !t.inFiles && !gReLightRuns;
 			// a tint keeps its own light's numbers: Illuminated left a copy of the game's light unscaled, only its color set
 			if (ours && !t.tint) {
 				Dress(t.ours, rows[t.row], a_s);

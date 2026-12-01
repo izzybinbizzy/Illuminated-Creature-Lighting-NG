@@ -233,8 +233,9 @@ namespace Plugin
 					auto&      object = gObjects[id];
 					const auto body = node ? node.get() : ref->Get3D();
 					if (object.light && body && static_cast<RE::NiAVObject*>(object.light->parent) != body) {
-						// a new body: its light is made again on it
+						// a new body: its light is made again on it, and the other mods' lights on it are set afresh
 						TakeOff(object, scene);
+						object.told.reset();
 					}
 					if (node) {
 						// carried only until the game has stored it; a body (new or again) has its other mods' lights set afresh
@@ -258,6 +259,10 @@ namespace Plugin
 			Guarded("object note", [&]() {
 				{
 					std::scoped_lock l{ gLock };
+					// a carried body is read against a save's pre-load again under the lock its notes are cleared under, so none outlives its world
+					if (a_node && gSaveLoading.load(std::memory_order_acquire)) {
+						return;
+					}
 					gNoted.push_back({ a_id, a_on, RE::NiPointer<RE::NiAVObject>(a_node) });
 				}
 				if (!gQueued.exchange(true) && !Later("object events", []() { Drain(); })) {

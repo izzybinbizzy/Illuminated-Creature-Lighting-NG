@@ -65,7 +65,7 @@ namespace
 	{
 		try {
 			Po3Tweaks::Judge(Anima::kAdvancedTitle);  // the mod's name; before any creatures file names a record by editor ID
-			// Lingering Light Fix is required too (rule file 2 rule 19c part 4): the log line, and one box without it
+			// Lingering Light Fix is required too: the log line, and one box without it
 			LingeringLightCheck::Judge(Anima::kAdvancedTitle);
 			LoadEverything();
 			WarnIfNoLightPlacer(Anima::kAdvancedTitle);  // after the lighting is found

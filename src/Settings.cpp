@@ -15,8 +15,9 @@ namespace Plugin
 		constexpr const char* kPath = "Data/SKSE/Plugins/IlluminatedCreatureLightingNG/Settings.ini";
 
 		std::mutex       gLock;
-		Anima::Settings  gS;                // under gLock
-		std::atomic_bool gUnread{ false };  // the file is there and was not read whole: never written over this session
+		Anima::Settings  gS;                        // under gLock
+		std::atomic_bool gUnread{ false };          // the file is there and was not read whole: never written over this session
+		std::atomic_bool gAdvancedUnread{ false };  // an Advanced Settings file is there and was not read whole: the menu says so
 
 		// clamped in the menu's steps of 5, whoever set it - the menu or the file; under gLock
 		void Clamp(Anima::Settings& a_s)
@@ -69,6 +70,7 @@ namespace Plugin
 		for (const auto& warning : r.warnings) {
 			SKSE::log::warn("advanced settings: {}", warning);
 		}
+		gAdvancedUnread = r.failed;
 		Anima::gTuning = Anima::TuningOf(r.values);
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, Anima::kAdvancedKnobs.size(), folder.string(),
 			wrote ? "; the file was missing a value and was written whole" : "");
@@ -76,6 +78,8 @@ namespace Plugin
 	}
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
+	bool AdvancedUnread() noexcept { return gAdvancedUnread.load(std::memory_order_relaxed); }
 
 	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SaveSettings()

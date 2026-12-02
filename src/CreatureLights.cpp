@@ -557,6 +557,17 @@ namespace Plugin
 			return Anima::StartState(true, group && group->searchState > 0);
 		}
 
+		// her own summons and followers have nothing to notice: dark until noticed is for the creatures she meets, so these stay lit
+		[[nodiscard]] bool OnHerSide(const RE::Actor* a_actor)
+		{
+			if (!a_actor) {
+				return false;
+			}
+			// a summon counts only when she commands it: an enemy mage's atronach is a creature she meets
+			const auto commander = a_actor->IsCommandedActor() ? a_actor->GetCommandingActor() : RE::NiPointer<RE::Actor>();
+			return (commander && commander.get() == RE::PlayerCharacter::GetSingleton()) || a_actor->IsPlayerTeammate();
+		}
+
 		// lights this creature when a row names it and the settings show it; drops its lights when not. a_loading: the body its load
 		// just returned, which a queued load hands over before the game stores it
 		void Consider(RE::Actor* a_actor, const Anima::Settings& a_s, RE::NiAVObject* a_loading = nullptr)
@@ -641,7 +652,7 @@ namespace Plugin
 			auto& placed = gLit.emplace(id, std::move(lit)).first->second;
 			// dark until noticed: its lights start at the share its fight gives now - dark when calm, part way while it searches (a creature
 			// already searching when a save loads included: the game's own value, not the last event)
-			if (a_s.noticed && !placed.dying) {
+			if (a_s.noticed && !placed.dying && !OnHerSide(a_actor)) {
 				if (const float share = Anima::NoticeShare(CombatStateOf(a_actor)); share < 1.0f) {
 					ApplyNotice(placed, share, a_s, true);
 				}
@@ -1194,7 +1205,9 @@ namespace Plugin
 			if (s.noticed) {
 				for (const auto& [id, state] : notice) {
 					if (const auto it = gLit.find(id); it != gLit.end()) {
-						ApplyNotice(it->second, Anima::NoticeShare(state), s, false);
+						// one that has come over to her side since it was lit is eased back to full, never left at its last share
+						const bool hers = OnHerSide(RE::TESForm::LookupByID<RE::Actor>(id));
+						ApplyNotice(it->second, hers ? 1.0f : Anima::NoticeShare(state), s, false);
 					}
 				}
 			}

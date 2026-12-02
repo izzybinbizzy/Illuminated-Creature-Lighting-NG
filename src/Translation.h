@@ -334,6 +334,15 @@ namespace Translation
 					}
 				}
 			} catch (...) {
+				// the queue could not be taken (the lock or its memory): it is given up, so later work runs at once instead of waiting forever
+				try {
+					auto&           s = Get();
+					std::lock_guard g{ s.lock };
+					s.drained = true;
+					s.later.clear();
+					SKSE::log::warn("translation: the menu registrations still queued could not be run on the main thread and were given up");
+				} catch (...) {
+				}
 			}
 			try {
 				SKSE::log::info("translation: {} of {} menu registration(s) run on the main thread", ran, given);

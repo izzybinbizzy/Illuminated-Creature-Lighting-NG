@@ -197,7 +197,7 @@ namespace AdvancedSettings
 		}
 		const auto judged = SettingsFile::Judge(std::move(bytes));
 		if (judged.Unreadable()) {
-			return fail("could not be read: " + judged.why);
+			return fail("could not be read: " + std::string(judged.why));
 		}
 		std::vector<bool> seen(a_knobs.size(), false);
 		std::string       section, shownSection;

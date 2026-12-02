@@ -198,8 +198,9 @@ namespace Plugin
 			if (!d.light || d.light->GetAppCulled() || !base || !gOurLights.contains(base->data.light)) {
 				return;
 			}
+			// the owner handle can name a reference that is no actor (an Activator fires Helgen's meteors): an actor only by its form
 			const auto owner = d.actorOwner.get();
-			CullOne(d.light.get(), base->data.light, owner.get(), 1);
+			CullOne(d.light.get(), base->data.light, owner ? static_cast<RE::TESForm*>(owner.get())->As<RE::Actor>() : nullptr, 1);
 		}
 
 		void CullSwitchedOff(RE::Hazard* a_ref)
@@ -211,7 +212,7 @@ namespace Plugin
 				return;
 			}
 			const auto owner = d.ownerActor.get();
-			CullOne(d.light.get(), base->data.light, owner.get(), 2);
+			CullOne(d.light.get(), base->data.light, owner ? static_cast<RE::TESForm*>(owner.get())->As<RE::Actor>() : nullptr, 2);
 		}
 
 		// the game's own light-making call for a casting light and a projectile's light (TESObjectLIGH::GenDynamic, at the sites RE::Light

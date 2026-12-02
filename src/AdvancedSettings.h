@@ -206,7 +206,7 @@ namespace AdvancedSettings
 			if (r.warnings.size() < kMostWarnings) {
 				r.warnings.push_back(std::move(a_text));
 			} else if (r.warnings.size() == kMostWarnings) {
-				r.warnings.emplace_back("more lines are not settings; they are not named here");
+				r.warnings.emplace_back("more lines are not settings and are not named here");
 			}
 		};
 		std::string_view rest = judged.text;

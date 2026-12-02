@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 37;
+	inline constexpr int kCount = 39;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -215,6 +215,8 @@ namespace AdvancedSettingsChecks
 		const auto locked = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && locked.failed && std::filesystem::is_directory(main) &&
 					   std::ranges::any_of(locked.warnings, [](const std::string& a_w) { return a_w.find("could not be read") != std::string::npos; }));
+		// the file not read is named for the menu, and only that one
+		ADVANCED_CHECK(locked.unread == std::vector<std::string>{ main.filename().string() });
 		// a shipped file a player saved as UTF-16 ("Unicode"): its values are read, and a whole one is left as it is
 		std::filesystem::remove(main, ec);
 		const auto wideText = Detail::Wide("[Lights]\r\nCount=3\r\nSwing=0.5\r\n[Fade]\r\nSeconds=2\r\n");
@@ -227,6 +229,7 @@ namespace AdvancedSettingsChecks
 		std::filesystem::create_directory(custom, ec);
 		const auto mineLocked = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && mineLocked.failed && mineLocked.values == std::vector<float>(values.begin(), values.end()) && mineLocked.warnings.size() == 1);
+		ADVANCED_CHECK(mineLocked.unread == std::vector<std::string>{ custom.filename().string() } && wideFile.unread.empty());
 		std::filesystem::remove_all(dir, ec);
 		ADVANCED_CHECK(!ec);
 	}

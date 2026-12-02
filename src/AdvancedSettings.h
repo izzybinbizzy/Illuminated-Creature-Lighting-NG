@@ -59,6 +59,7 @@ namespace AdvancedSettings
 		std::size_t              read{ 0 };          // the values taken from the file (or files)
 		bool                     complete{ false };  // every knob stood in the file and nothing else did
 		bool                     failed{ false };    // the file could not be read whole: it is never written over
+		std::vector<std::string> unread{};           // Load: the name of each file not read whole, so the menu can name it
 	};
 
 	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
@@ -344,6 +345,7 @@ namespace AdvancedSettings
 				a_into.warnings.push_back(std::format("{} could not be read; it is left as it is", a_path.filename().string()));
 				a_into.complete = false;
 				a_into.failed = true;
+				a_into.unread.push_back(a_path.filename().string());
 				return;
 			}
 			auto got = Read(in, a_knobs, a_into.values);
@@ -353,6 +355,7 @@ namespace AdvancedSettings
 			a_into.complete = got.complete;
 			if (got.failed) {
 				a_into.failed = true;
+				a_into.unread.push_back(a_path.filename().string());
 				return;
 			}
 			a_into.values = std::move(got.values);

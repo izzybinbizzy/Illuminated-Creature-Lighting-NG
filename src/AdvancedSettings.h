@@ -12,6 +12,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -21,9 +22,11 @@
 #include <fstream>
 #include <istream>
 #include <map>
+#include <new>
 #include <ostream>
 #include <span>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -31,6 +34,7 @@
 #include <vector>
 
 #include "AdvancedLayout.h"
+#include "SettingsFile.h"
 
 namespace AdvancedSettings
 {
@@ -54,7 +58,12 @@ namespace AdvancedSettings
 		std::vector<std::string> warnings;           // each value that did not read, was clamped, or is no setting
 		std::size_t              read{ 0 };          // the values taken from the file (or files)
 		bool                     complete{ false };  // every knob stood in the file and nothing else did
+		bool                     failed{ false };    // the file could not be read whole: it is never written over
+		std::vector<std::string> unread{};           // Load: the name of each file not read whole, so the menu can name it
 	};
+
+	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
+	inline constexpr std::size_t kMostWarnings = 64;
 
 	namespace Detail
 	{
@@ -130,7 +139,7 @@ namespace AdvancedSettings
 			if (!best || tie) {
 				return std::format("[{}] {} is no setting; it is left out", a_shownSection, a_key);
 			}
-			return std::format("[{}] {} is no setting; it is left out - did you mean [{}] {}?", a_shownSection, a_key, best->section, best->key);
+			return std::format("[{}] {} is no setting; it is left out - the nearest setting is [{}] {}", a_shownSection, a_key, best->section, best->key);
 		}
 	}
 
@@ -158,15 +167,56 @@ namespace AdvancedSettings
 			index.emplace(Detail::Lower(a_knobs[i].section) + "|" + Detail::Lower(a_knobs[i].key), i);
 			byKey[Detail::Lower(a_knobs[i].key)].push_back(i);
 		}
-		std::vector<bool> seen(a_knobs.size(), false);
-		std::string       line, section, shownSection;
-		bool              first = true;
-		while (std::getline(a_in, line)) {
-			std::string_view l = line;
-			if (first && l.starts_with("\xEF\xBB\xBF")) {
-				l.remove_prefix(3);
+		// the whole stream first, then its text as SettingsFile judges it: UTF-16 (Notepad's "Unicode") is turned into UTF-8 and read like
+		// any file, at any size; a read that breaks off, bytes that are no text or a lack of memory fail the file, so it is never written over
+		const auto fail = [&r](std::string a_why) {
+			r.warnings.push_back("the file " + std::move(a_why) + "; it is left as it is");
+			r.complete = false;
+			r.failed = true;
+			return r;
+		};
+		std::string bytes;
+		try {
+			std::array<char, 16384> chunk{};
+			for (;;) {
+				a_in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+				if (const auto got = a_in.gcount(); got > 0) {
+					bytes.append(chunk.data(), static_cast<std::size_t>(got));
+				}
+				if (!a_in) {
+					break;
+				}
 			}
-			first = false;
+		} catch (const std::bad_alloc&) {
+			return fail("could not be read: there was not enough memory");
+		} catch (const std::length_error&) {
+			return fail("could not be read: there was not enough memory");
+		}
+		if (!a_in.eof()) {
+			return fail("could not be read to its end");
+		}
+		const auto judged = SettingsFile::Judge(std::move(bytes));
+		if (judged.Unreadable()) {
+			return fail("could not be read: " + std::string(judged.why));
+		}
+		std::vector<bool> seen(a_knobs.size(), false);
+		std::string       section, shownSection;
+		// past kMostWarnings lines one more says the rest are not named, so a file of nonsense cannot grow the list without end
+		const auto warn = [&](std::string a_text) {
+			if (r.warnings.size() < kMostWarnings) {
+				r.warnings.push_back(std::move(a_text));
+			} else if (r.warnings.size() == kMostWarnings) {
+				r.warnings.emplace_back("more lines are not settings and are not named here");
+			}
+		};
+		std::string_view rest = judged.text;
+		if (rest.starts_with("\xEF\xBB\xBF")) {
+			rest.remove_prefix(3);
+		}
+		while (!rest.empty()) {
+			const auto       cut = rest.find('\n');
+			std::string_view l = rest.substr(0, cut);
+			rest = cut == std::string_view::npos ? std::string_view{} : rest.substr(cut + 1);
 			const auto t = Detail::Trim(l.substr(0, l.find_first_of(";#")));
 			if (t.empty()) {
 				continue;
@@ -178,7 +228,7 @@ namespace AdvancedSettings
 			}
 			const auto eq = t.find('=');
 			if (eq == std::string_view::npos) {
-				r.warnings.push_back(std::format("[{}] \"{}\" is no setting (no =)", shownSection, t));
+				warn(std::format("[{}] \"{}\" is no setting (no =)", shownSection, t));
 				r.complete = false;
 				continue;
 			}
@@ -190,31 +240,30 @@ namespace AdvancedSettings
 				i = it->second;
 			} else if (const auto moved = byKey.find(lowKey); moved != byKey.end() && moved->second.size() == 1) {
 				i = moved->second.front();
-				r.warnings.push_back(std::format("[{}] {} is read as [{}] {}", shownSection, key, a_knobs[i].section, a_knobs[i].key));
+				warn(std::format("[{}] {} is read as [{}] {}", shownSection, key, a_knobs[i].section, a_knobs[i].key));
 				r.complete = false;
 			} else {
-				r.warnings.push_back(Detail::NoSetting(shownSection, section, key, a_knobs));
+				warn(Detail::NoSetting(shownSection, section, key, a_knobs));
 				r.complete = false;
 				continue;
 			}
 			const auto& k = a_knobs[i];
 			if (seen[i]) {
-				r.warnings.push_back(std::format("[{}] {} is written twice; the first stays", k.section, k.key));
+				warn(std::format("[{}] {} is written twice; the first stays", k.section, k.key));
 				continue;
 			}
 			seen[i] = true;
 			float v = 0.0f;
 			const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
 			if (value.empty() || ec != std::errc{} || end != value.data() + value.size() || !std::isfinite(v)) {
-				r.warnings.push_back(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, value, Detail::Shown(r.values[i], k.whole)));
+				warn(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, value, Detail::Shown(r.values[i], k.whole)));
 				continue;
 			}
 			if (k.whole) {
 				v = std::round(v);
 			}
 			if (v < k.lo || v > k.hi) {
-				r.warnings.push_back(std::format("[{}] {}={} is outside {} to {}; clamped", k.section, k.key, value, Detail::Shown(k.lo, k.whole),
-					Detail::Shown(k.hi, k.whole)));
+				warn(std::format("[{}] {}={} is outside {} to {}; clamped", k.section, k.key, value, Detail::Shown(k.lo, k.whole), Detail::Shown(k.hi, k.whole)));
 				v = std::clamp(v, k.lo, k.hi);
 			}
 			r.values[i] = v;
@@ -227,6 +276,21 @@ namespace AdvancedSettings
 	[[nodiscard]] inline Result Read(std::istream& a_in, std::span<const Knob> a_knobs)
 	{
 		return Read(a_in, a_knobs, Defaults(a_knobs));
+	}
+
+	// for the log, so a bug report shows a player's own values: each value that differs from its default, or that none does
+	[[nodiscard]] inline std::string Changed(std::span<const Knob> a_knobs, std::span<const float> a_values)
+	{
+		std::string out;
+		for (std::size_t i = 0; i < a_knobs.size() && i < a_values.size(); ++i) {
+			const auto& k = a_knobs[i];
+			if (a_values[i] == k.def) {
+				continue;
+			}
+			out += std::format("{}[{}] {}={} (default {})", out.empty() ? "" : ", ", k.section, k.key, Detail::Shown(a_values[i], k.whole),
+				Detail::Shown(k.def, k.whole));
+		}
+		return out.empty() ? std::string("every value at its default") : "changed from the default: " + out;
 	}
 
 	// the layout's version (AdvancedLayout's title line); the reader needs none: a file that lacks a value is written again whole
@@ -265,13 +329,40 @@ namespace AdvancedSettings
 		const auto main = MainPath(a_folder, a_title);
 		const auto custom = CustomPath(a_folder, a_title);
 		Result     r{ Defaults(a_knobs), {}, 0, false };
-		if (std::ifstream in(main); in) {
-			r = Read(in, a_knobs);
-			for (auto& w : r.warnings) {
-				w = main.filename().string() + ": " + w;
+		// a file that is there but cannot be read whole is never written over and none of its values is used: only a missing file is made
+		const auto readFile = [&](const std::filesystem::path& a_path, Result& a_into) {
+			std::error_code look;
+			if (!std::filesystem::exists(a_path, look) && !look) {
+				return;
 			}
-		}
-		if (!r.complete) {
+			// a folder or anything else in the file's place is there but no file to read
+			const bool    file = !look && std::filesystem::is_regular_file(a_path, look);
+			std::ifstream in;
+			if (file && !look) {
+				in.open(a_path, std::ios::binary);
+			}
+			if (!file || look || !in) {
+				a_into.warnings.push_back(std::format("{} could not be read; it is left as it is", a_path.filename().string()));
+				a_into.complete = false;
+				a_into.failed = true;
+				a_into.unread.push_back(a_path.filename().string());
+				return;
+			}
+			auto got = Read(in, a_knobs, a_into.values);
+			for (auto& w : got.warnings) {
+				a_into.warnings.push_back(a_path.filename().string() + ": " + w);
+			}
+			a_into.complete = got.complete;
+			if (got.failed) {
+				a_into.failed = true;
+				a_into.unread.push_back(a_path.filename().string());
+				return;
+			}
+			a_into.values = std::move(got.values);
+			a_into.read += got.read;
+		};
+		readFile(main, r);
+		if (!r.complete && !r.failed) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
 			auto tmp = main;
@@ -292,14 +383,12 @@ namespace AdvancedSettings
 				a_wrote = true;
 			}
 		}
-		if (std::ifstream in(custom); in) {
-			auto mine = Read(in, a_knobs, r.values);
-			for (auto& w : mine.warnings) {
-				r.warnings.push_back(custom.filename().string() + ": " + w);
-			}
-			r.values = std::move(mine.values);
-			r.read += mine.read;
-		}
+		// the player's file over it, never written; one that cannot be read whole is named and its values stay out
+		const bool whole = r.complete;
+		const bool failed = r.failed;
+		readFile(custom, r);
+		r.complete = whole;
+		r.failed = failed || r.failed;
 		return r;
 	}
 }

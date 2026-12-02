@@ -26,6 +26,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -218,6 +219,50 @@ namespace LightKit
 	inline constexpr std::uint32_t kRecordInverseSquare = 1u << 14;
 	inline constexpr RE::NiPoint3  kHandPoint{ 0.0f, -40.0f, 0.0f };  // a hand light out of the palm, in the magic node's frame: in it the fingers throw long shadows
 
+	// some casting animations hold a hand against her chest, and her own body then shadows its light out: a hand light nearer
+	// her body's middle line than this is pushed level out to it
+	inline constexpr float kBodyClear = 22.0f;
+
+	// a hand light's place kept out of her torso; the middle line runs from the pelvis to the neck of her third-person body
+	[[nodiscard]] inline RE::NiPoint3 OutOfBody(RE::NiAVObject* a_body, const RE::NiPoint3& a_point)
+	{
+		static const RE::BSFixedString pelvisName{ "NPC Pelvis [Pelv]" };
+		static const RE::BSFixedString neckName{ "NPC Neck [Neck]" };
+		const auto*                    pelvis = a_body ? a_body->GetObjectByName(pelvisName) : nullptr;
+		const auto*                    neck = a_body ? a_body->GetObjectByName(neckName) : nullptr;
+		if (!pelvis || !neck) {
+			return a_point;
+		}
+		const auto& low = pelvis->world.translate;
+		const auto& high = neck->world.translate;
+		if (high.z <= low.z || a_point.z < low.z || a_point.z > high.z) {
+			return a_point;
+		}
+		const RE::NiPoint3 axis = low + (high - low) * ((a_point.z - low.z) / (high.z - low.z));
+		float              dx = a_point.x - axis.x;
+		float              dy = a_point.y - axis.y;
+		const float        away = std::sqrt(dx * dx + dy * dy);
+		if (away >= kBodyClear) {
+			return a_point;
+		}
+		if (away < 0.5f) {
+			// on the line itself: out in front of her
+			const auto& r = a_body->world.rotate;
+			dx = r.entry[0][1];
+			dy = r.entry[1][1];
+			const float length = std::sqrt(dx * dx + dy * dy);
+			if (length < 0.001f) {
+				return a_point;
+			}
+			dx /= length;
+			dy /= length;
+		} else {
+			dx /= away;
+			dy /= away;
+		}
+		return { axis.x + dx * kBodyClear, axis.y + dy * kBodyClear, a_point.z };
+	}
+
 	// Community Shaders' inverse-square lighting reads a flag and the cutoff from the first eight bytes of a light's runtime
 	// data (its ambient color's red and green, as the game lays them out); without Community Shaders those words are plain
 	// ambient color. They are read and written as bytes (memcpy), never through a pointer of another type, and always AFTER
@@ -268,7 +313,7 @@ namespace LightKit
 		}
 	}
 
-	// THE TURN (his checklist 317, item 1 - one turn-taking rule for every light write): every pass that writes a light's
+	// THE TURN (one turn-taking rule for every light write): every pass that writes a light's
 	// fields does it inside a turn, so a game thread and the main thread never write one light at the same moment. Its order:
 	// the dim locks, then the fading module's, then the turn, then the small list locks (the handshakes, the flicker
 	// list). Inside a turn nothing waits on a game lock, and nothing after it asks for it or for an earlier lock - a turn can
@@ -286,15 +331,23 @@ namespace LightKit
 	inline void Guarded(const char* a_where, F&& a_work) noexcept
 	{
 		static std::atomic<bool> told{ false };
+		// the log line itself can throw (low memory, the very case that threw), and a throw out of this noexcept function ends the
+		// game: each line is guarded too
 		try {
 			std::forward<F>(a_work)();
 		} catch (const std::exception& e) {
 			if (!told.exchange(true)) {
-				SKSE::log::error("{}: stopped by an error ({}); later ones here are skipped quietly", a_where, e.what());
+				try {
+					SKSE::log::error("{}: stopped by an error ({}); later ones here are skipped quietly", a_where, e.what());
+				} catch (...) {
+				}
 			}
 		} catch (...) {
 			if (!told.exchange(true)) {
-				SKSE::log::error("{}: stopped by an unknown error; later ones here are skipped quietly", a_where);
+				try {
+					SKSE::log::error("{}: stopped by an unknown error; later ones here are skipped quietly", a_where);
+				} catch (...) {
+				}
 			}
 		}
 	}
@@ -480,7 +533,7 @@ namespace LightKit
 	}
 
 	// An art model's color off the emissive colors of its effect shaders (LightMath.h ChromaMean), for an automatic hand light
-	// whose spell has no light of its own and fires no lit projectile (his order of 2026-10-18). The model is read through the
+	// whose spell has no light of its own and fires no lit projectile. The model is read through the
 	// game's own model loader, once per model for the session, and only while a_load is true (the data load): later callers may
 	// hold a lock a game thread waits on, so they get only what was read before. Main thread only. Not on VR: kept SE / AE
 	// only, untested there - the loader itself resolves on VR (id 74040 is in the VR Address Library).

@@ -93,8 +93,10 @@ namespace MenuStyle
 	{
 		using namespace ImGuiMCP;
 		Spacing();
+		// made before the font is pushed: a throw here leaves no font on the stack
+		const auto icon = FontAwesome::UnicodeToUtf8(a_icon);
 		FontAwesome::PushSolid();
-		TextColored(gTheme.accent, "%s", FontAwesome::UnicodeToUtf8(a_icon).c_str());
+		TextColored(gTheme.accent, "%s", icon.c_str());
 		FontAwesome::Pop();
 		SameLine();
 		TextColored(gTheme.accent, "%s", a_text);
@@ -107,6 +109,15 @@ namespace MenuStyle
 		using namespace ImGuiMCP;
 		PushTextWrapPos(0.0f);
 		TextColored(kMuted, "%s", a_text);
+		PopTextWrapPos();
+	}
+
+	// a line the player must see (a settings file that could not be read): wrapped, in the warning red
+	inline void Warning(const char* a_text)
+	{
+		using namespace ImGuiMCP;
+		PushTextWrapPos(0.0f);
+		TextColored(kBad, "%s", a_text);
 		PopTextWrapPos();
 	}
 

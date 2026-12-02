@@ -15,6 +15,7 @@
 #include "FadePickerAPI.h"
 
 #include <bit>
+#include <exception>
 
 namespace Plugin
 {
@@ -46,6 +47,7 @@ namespace Plugin
 		Anima::Lighters                            gFound{};
 		std::size_t                                gFiles{ 0 };
 		std::atomic<bool>                          gBlankArt{ false };  // a row's glow art (blankif=) draws nothing: the menu shows its switch
+
 		// gFound and the menu's lists: written on the main thread (a creature met in play adds to them), read by the menu's render thread
 		std::mutex gOthersLock;
 
@@ -130,9 +132,26 @@ namespace Plugin
 				gPicksRead[i].store(settings.picks[i], std::memory_order_relaxed);
 			}
 			for (const auto& path : files) {
+				// read line by line at any size; a file that cannot be opened, or whose reading fails part way (its memory included), is
+				// named with its reason and passed over, and the next file is read
 				std::ifstream in(path);
-				std::size_t   skipped = 0;
-				auto          rows = Anima::ReadCreatures(in, skipped);
+				if (!in) {
+					SKSE::log::warn("creatures file {}: could not be opened - passed over", Utf8(path.filename()));
+					continue;
+				}
+				std::size_t             skipped = 0;
+				std::vector<Anima::Row> rows;
+				try {
+					rows = Anima::ReadCreatures(in, skipped);
+				} catch (const std::exception& e) {
+					SKSE::log::warn("creatures file {}: its reading stopped part way ({}) - passed over", Utf8(path.filename()), e.what());
+					continue;
+				}
+				// a read error ends getline as quietly as the file's end does: only the stream's bad bit tells them apart
+				if (in.bad()) {
+					SKSE::log::warn("creatures file {}: its reading stopped part way (a read error) - passed over", Utf8(path.filename()));
+					continue;
+				}
 				// a patch the menu did not pick stays out, and a row a picked patch replaces makes way: chosen here, once, at game start
 				const auto read = rows.size();
 				std::erase_if(rows, [&](const Anima::Row& a_row) { return !Anima::PickedIn(a_row, settings); });
@@ -381,15 +400,16 @@ namespace Plugin
 				gRows.size(), races, gByModel.size(), gBySkin.size(), gRowSkins.size());
 		}
 
-		// one list of a Light Placer light ("0x<id>~<plugin>" or an editor ID, Light Placer's way) as the forms of this load order it names
-		[[nodiscard]] std::vector<std::uint32_t> FormsNamed(const nlohmann::json& a_light, const char* a_key, bool& a_has)
+		// one list of a Light Placer light ("0x<id>~<plugin>" or an editor ID, Light Placer's way) as the forms of this load order it names;
+		// a_named: the list names any form at all, found or not
+		[[nodiscard]] std::vector<std::uint32_t> FormsNamed(const nlohmann::json& a_light, const char* a_key, bool& a_named)
 		{
 			std::vector<std::uint32_t> out;
 			const auto                 list = a_light.find(a_key);
 			if (list == a_light.end() || !list->is_array()) {
 				return out;
 			}
-			a_has = true;
+			a_named = !list->empty();
 			for (const auto& key : *list) {
 				if (const auto* form = key.is_string() ? FormOfKey(key.get<std::string>()) : nullptr) {
 					out.push_back(form->GetFormID());
@@ -412,7 +432,9 @@ namespace Plugin
 				}
 				bool white = false;
 				bool black = false;
-				out.push_back(Anima::MakeFilter(FormsNamed(light, "whiteList", white), FormsNamed(light, "blackList", black)));
+				auto only = FormsNamed(light, "whiteList", white);
+				auto never = FormsNamed(light, "blackList", black);
+				out.push_back(Anima::MakeFilter(std::move(only), std::move(never), white));
 			}
 			return out.empty() ? std::vector<Anima::LightFilter>{ Anima::LightFilter{} } : out;
 		}
@@ -440,8 +462,15 @@ namespace Plugin
 				if (!mod) {
 					continue;
 				}
-				std::ifstream in(it->path(), std::ios::binary);
-				const auto    doc = nlohmann::json::parse(in, nullptr, false, true);  // no exceptions; a comment does not drop the file
+				// read at any size, as Light Placer reads it; a file whose reading fails (its memory included) is named and passed over
+				std::ifstream  in(it->path(), std::ios::binary);
+				nlohmann::json doc;
+				try {
+					doc = nlohmann::json::parse(in, nullptr, false, true);  // a parse error gives a discarded value, never a throw; a comment does not drop the file
+				} catch (const std::exception& e) {
+					SKSE::log::warn("other mods' lights: {} - its reading stopped part way ({}); passed over", Utf8(rel), e.what());
+					continue;
+				}
 				if (!doc.is_array()) {
 					continue;
 				}
@@ -451,7 +480,10 @@ namespace Plugin
 				auto& claimFile = gClaimFiles[Anima::LightPlacerKey(AsLightPlacerNames(stem))];
 				claimFile.mod = *mod;
 				// a named mod is offered by its files alone; any other Light Placer file only once it lights one of our creatures
-				gFound[*mod] = gFound[*mod] || *mod != Anima::kOtherUnnamed;
+				{
+					std::scoped_lock l{ gOthersLock };  // the menu reads gFound under it on the render thread
+					gFound[*mod] = gFound[*mod] || *mod != Anima::kOtherUnnamed;
+				}
 				for (const auto& entry : doc) {
 					const auto models = entry.is_object() ? entry.find("models") : entry.end();
 					if (models == entry.end() || !models->is_array()) {
@@ -526,6 +558,8 @@ namespace Plugin
 		// wear - a race's own and its NPCs' (for the menu's list)
 		void FindAlsoLit()
 		{
+			// the menu reads these lists under gOthersLock on the render thread: written under it too
+			std::scoped_lock l{ gOthersLock };
 			gAlsoLit = {};
 			if (gClaims.empty()) {
 				return;
@@ -812,7 +846,10 @@ namespace Plugin
 		gClaimFiles.clear();
 		gAbilityLights.clear();
 		gRaceLights.clear();
-		gFound = {};
+		{
+			std::scoped_lock l{ gOthersLock };
+			gFound = {};
+		}
 		gFiles = 0;
 		ReadFiles();
 		IndexRows();
@@ -1137,6 +1174,13 @@ namespace Plugin
 	void ForgetWornLights()
 	{
 		gWore.clear();
+		// the old world still stands at a load: the ability lights we hid are shown first, so a save that fails to load (the old
+		// world stays) leaves none of them dark; held, so each is still a live light here
+		for (const auto& light : gHidAbility) {
+			if (light) {
+				light->SetAppCulled(false);
+			}
+		}
 		gHidAbility.clear();
 	}
 

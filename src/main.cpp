@@ -32,14 +32,13 @@
 //   Menu.cpp            the SKSE Menu Framework page        DevBench.cpp  DevBench's inspect and control (optional)
 //   LightKit.h, LightMath.h, Pulse.h, MenuStyle.h, Translation.h, RuntimeGuard.h, DevBenchGlue.h, SKSEMenuFramework.h, FadePickerAPI.h,
 //                       DevBenchAPI.*: shared word for word with our other plugins (master: Tools\Shared Plugin Code)
-//   FloorLightFix.*, FloorLightMath.h, FloorLightChecks.h
-//                       the Floor Light Fix, shared the same way: a light the game takes out of the scene stops lighting the floor
-//   tests\testanima.cpp the off-game tests of AnimaMath.h and FloorLightMath.h
+//   tests\testanima.cpp the off-game tests of AnimaMath.h
 
-#include "FloorLightFix.h"
 #include "Plugin.h"
+#include "FloorLightFix.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
+#include "StreamRows.h"
 #include "Translation.h"
 
 using namespace Plugin;
@@ -91,10 +90,15 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
+			// the old world's loads still finishing are not noted until the save has loaded (a new game has no old world here)
+			SaveLoading(a_msg->type == SKSE::MessagingInterface::kPreLoadGame);
+			StreamRows::SaveLoading(a_msg->type == SKSE::MessagingInterface::kPreLoadGame);
 			DropLights();  // the creatures they hang on are the old game's
 			DropStreams();
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+			SaveLoading(false);
+			StreamRows::SaveLoading(false);
 			LookAround();  // the creatures loaded with the save sent no load event of their own
 			break;
 		default:
@@ -112,13 +116,20 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// the trampoline holds the Floor Light Fix's two call hooks, the six spell-light call sites (SpellLights.cpp) and a splash's copy call
-	// (CreatureLights.cpp); none on VR, where none is installed
+	// the trampoline holds the six spell-light call sites (SpellLights.cpp; the casting art's is AE only), a splash's copy call and the
+	// store call (CreatureLights.cpp; the store is AE only) and the shared Floor Light Fix's (AE 2 x 14, 1.5.97 its drain call alone);
+	// none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
-	info.trampoline = !REL::Module::IsVR();
 	using Plugin::kImpactSiteBytes;
 	using Plugin::kSpellSiteBytes;
-	info.trampolineSize = FloorLightFix::kTrampolineBytes + kSpellSiteBytes + kImpactSiteBytes;
+	using Plugin::kStoreSiteBytes;
+	constexpr std::size_t kAeOnlySpellSiteBytes = 14;
+	const bool            vr = REL::Module::IsVR();
+	const bool            ae = REL::Module::IsAE();
+	info.trampoline = !vr;
+	info.trampolineSize = vr ? 0 :
+	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + FloorLightFix::kTrampolineBytes :
+	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + FloorLightFix::kTrampolineBytesSE;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {

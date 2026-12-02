@@ -57,8 +57,18 @@ namespace Plugin
 
 		// written at data load before any hook goes in; read from loader threads
 		std::unordered_map<RE::FormID, std::size_t> gInFiles;  // a base record -> its place in gTargets
-		std::vector<LightKit::Relaxed<bool>>        gCull;     // by that place: its row is off, so RE::Light's lights on it go out
-		LightKit::Relaxed<bool>                     gAnyCull{ false };
+		// RE::Light runs. At its casting and projectile light calls it keys a light by its record's id masked to the low 24 bits (its
+		// LightData.cpp 328), which a light of ours made in memory (a generated 0xFF id, the Signatures row 14593 +0x149) shares with
+		// other plugins' records; with no config it drops the light (its disableLights.cpp) or files one under that id (its config.cpp)
+		// that later lights take. No id escapes all three, so ours are made past it (gPastReLight). It never hooks an explosion's or a
+		// hazard's light call (the Signatures row 17610 +0x0), so those lights of ours never meet it
+		bool gReLightRuns{ false };
+		// every RE::Light call site wrapped: our casting and projectile lights are made by the game's own call, never through RE::Light
+		LightKit::Relaxed<bool> gPastReLight{ false };
+		// the lights of ours in record slots, never a record's own: written at data load before any hook goes in
+		std::unordered_set<const RE::TESObjectLIGH*> gOurCopies;
+		std::vector<LightKit::Relaxed<bool>>         gCull;  // by that place: its row is off, so RE::Light's lights on it go out
+		LightKit::Relaxed<bool>                      gAnyCull{ false };
 		// any creature switched off, set at every settings change; every light of ours a record slot can point at, written at data load;
 		// the spell lights culled on switched-off casters (projectiles, explosions, hazards, casting lights, beam row lights)
 		LightKit::Relaxed<bool>                      gAnyCreatureOff{ false };
@@ -214,7 +224,14 @@ namespace Plugin
 			static RE::NiPointLight* thunk(RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref, RE::NiNode* a_node, bool a_forceDynamic,
 				bool a_useLightRadius, bool a_affectRequesterOnly)
 			{
-				auto* made = func(a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
+				// a light of ours goes to the game's own call, past RE::Light (RELight's way); without RE::Light the test stays one word
+				const bool        past = gPastReLight && gOurCopies.contains(a_light);
+				RE::NiPointLight* made = past ? netimmerse_cast<RE::NiPointLight*>(a_light->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly)) :
+				                                func(a_light, a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly);
+				if (made && past) {
+					// RE::Light's moving-light mark: its flicker prevention lets such a light reach every surface (RELight's Plugin.h kMovingLightMark)
+					made->fadeAmount = 4.0f;
+				}
 				if (made && gAnyCreatureOff) {
 					Guarded("a switched-off creature's spell light", [&]() { CullMade(made, a_light, a_ref); });
 				}
@@ -273,10 +290,18 @@ namespace Plugin
 				// the casting art's own light call exists on AE only (CheckAttachCastingArt)
 				wrap(Site{ RELOCATION_ID(33403, 34185), 0x407 }.address(), LightSite<3>::func, LightSite<3>::thunk, "the casting art's light call");
 			}
+			// set after the writes: a light made before it goes through RE::Light, as it did before this hook
+			gPastReLight = gReLightRuns && hooked == wanted;
 			wrap(Site{ RELOCATION_ID(42664, 43836), 0x11 }.address(), UpdateSite<RE::Explosion>::func, UpdateSite<RE::Explosion>::thunk, "the explosion update's call");
 			wrap(Site{ RELOCATION_ID(42791, 43959), REL::VariantOffset(0x11, 0x1F, 0x11) }.address(), UpdateSite<RE::Hazard>::func, UpdateSite<RE::Hazard>::thunk,
 				"the hazard update's call");
 			SKSE::log::info("creature switches: {} of {} spell-light call sites hooked", hooked, wanted);
+			if (gReLightRuns) {
+				SKSE::log::info(
+					"creature spells: RE::Light runs - our casting and projectile lights are made {}; explosions and hazards keep ours (RE::Light never "
+					"sees their light call)",
+					gPastReLight ? "past it, by the game's own call" : "by nothing of ours: those records keep their own light");
+			}
 		}
 
 		// every class a record of ours makes and RE::Light hooks. With no row off and no creature switched off: the original call, two reads
@@ -371,9 +396,12 @@ namespace Plugin
 			if (!REX::W32::GetModuleHandleA("ReLight.dll")) {
 				return;
 			}
+			gReLightRuns = true;
 			ConfigKeys ours;
 			ReadConfigs(true, ours);
 			if (ours.keys.empty() && ours.bases.empty()) {
+				SKSE::log::warn("creature spells: RE::Light runs and no RE::Light file of ours is there - none of the {} record(s) is lit through one",
+					gTargets.size());
 				return;
 			}
 			ConfigKeys others;
@@ -389,8 +417,10 @@ namespace Plugin
 					gInFiles.try_emplace(t.record->GetFormID(), i);
 				}
 			}
-			SKSE::log::info("creature spells: RE::Light runs with our files: {} record(s) lit by them, {} also named by another mod's file (never culled)",
-				gInFiles.size(), shared);
+			SKSE::log::info(
+				"creature spells: RE::Light runs with our files: {} record(s) lit by them, {} also named by another mod's file (never culled), "
+				"{} named by none (lit by ours, unless the light sites could not be wrapped)",
+				gInFiles.size(), shared, gTargets.size() - gInFiles.size());
 		}
 
 		// the record hooks, after RE::Light's (theirs at plugin load, these at data load): its files' lights culled where a row is off, and a
@@ -456,6 +486,13 @@ namespace Plugin
 			if (ours) {
 				gTargets.push_back({ &a_slot, a_slot, ours, a_row, a_record, a_model, false, false, a_tint });
 			}
+		}
+
+		// a record whose light RE::Light keys by its record id: a casting light or a projectile's. VR's light calls were never read, so there
+		// every record counts
+		[[nodiscard]] bool MeetsReLight(const Target& a_t)
+		{
+			return REL::Module::IsVR() || !a_t.record || a_t.record->Is(RE::FormType::MagicEffect) || a_t.record->Is(RE::FormType::Projectile);
 		}
 
 		// the art objects the rows' art= lines name: a hit art or an enchantment's art carries no light record, so a light of ours hangs on it
@@ -634,6 +671,7 @@ namespace Plugin
 		FindFileRows();
 		for (const auto& t : gTargets) {
 			gOurLights.insert(t.ours);
+			gOurCopies.insert(t.ours);
 			// a record with an RE::Light file points back at its own light: a switched-off caster's light from it goes out too
 			if (t.inFiles && t.own) {
 				gOurLights.insert(t.own);
@@ -704,7 +742,8 @@ namespace Plugin
 				gCull[i] = cull;
 				anyCull = anyCull || cull;
 			}
-			const bool ours = shown && !t.inFiles;
+			// beside RE::Light ours stays wherever RE::Light cannot reach it; only a casting or projectile light it would key keeps its own
+			const bool ours = shown && !t.inFiles && !(gReLightRuns && !gPastReLight && MeetsReLight(t));
 			// a tint keeps its own light's numbers: Illuminated left a copy of the game's light unscaled, only its color set
 			if (ours && !t.tint) {
 				Dress(t.ours, rows[t.row], a_s);

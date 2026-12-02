@@ -1,4 +1,4 @@
-// Illuminated - Creature Lighting NG - tests for src/AnimaMath.h and the shared Floor Light Fix's src/FloorLightMath.h (no game needed).
+// Illuminated - Creature Lighting NG - tests for src/AnimaMath.h (no game needed).
 // Copyright (C) 2026 izzydoingit. GPL-3.0-or-later.
 //
 // PC Runner\plugin build.py builds and runs them (xmake target testanima), then again under clang's address and
@@ -10,6 +10,7 @@
 #include "EnbShaderLightsChecks.h"
 #include "FloorLightChecks.h"
 #include "Po3TweaksChecks.h"
+#include "SettingsFileChecks.h"
 #include "LightMath.h"
 #include "RowParkChecks.h"
 #include "TranslationText.h"
@@ -42,7 +43,7 @@ namespace
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
 	constexpr int kFloor = 285 + 9 + EnbShaderLightsChecks::kCount + FloorLightChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
-	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount;
+	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	[[nodiscard]] bool Near(float a, float b, float a_eps = 0.001f) { return std::fabs(a - b) <= a_eps; }
 
@@ -879,6 +880,9 @@ namespace
 		// ("%ige" reads as %i); a bad run time reads fully lit
 		CHECK(TranslationText::Usable("Brightness", "100 % Helligkeit") && !TranslationText::Usable("Brightness", "100%ige Helligkeit") &&
 			  !TranslationText::Usable("Lit %d", "%s beleuchtet"));
+		// a conversion after an unmatched brace is still read: a swapped one is refused both ways, a kept one taken
+		CHECK(!TranslationText::Usable("Count {%d", "Count {%s", TranslationText::Shown::kPrintf) &&
+			  !TranslationText::Usable("Count {%d", "Count {%s") && TranslationText::Usable("Count {%d", "Zahl {%d"));
 		CHECK(Near(LightKit::DimmerShare(0.0f, 1.0f, 1.0f, 0.0f, std::nanf(""), false), 1.0f) &&
 			  Near(LightKit::DimmerShare(0.0f, 1.0f, 1.0f, 0.0f, std::nanf(""), true), 1.0f));
 		CHECK(Anima::SurgeLift(0.9f) > 1.0f && Near(Anima::SurgeLift(1.2f), 1.0f));
@@ -906,9 +910,12 @@ namespace
 				Anima::SetCreatureOn(s, "Spriggan Matron", true);
 				CHECK(two && one && !s.creaturesOff && Anima::CreatureOn(s, "Spriggan Matron"));
 			}
-			// the reader's way: a whiteList that resolved to no form filters nothing (Light Placer's IsInvalid), one that did keeps filtering
+			// the reader's way (Light Placer 5.2.0): an empty whiteList filters nothing, one that resolved to some forms keeps filtering, and one
+			// that named forms of which none is installed reaches nothing
 			CHECK(!Anima::MakeFilter({}, {}).hasOnly && Anima::FilterLights(Anima::MakeFilter({}, {}), flame) &&
 				  Anima::MakeFilter({ 0x23AA6u }, {}).hasOnly && !Anima::FilterLights(Anima::MakeFilter({ 0x23AA6u }, {}), burst));
+			CHECK(!Anima::FilterLights(Anima::MakeFilter({}, {}, true), flame) && !Anima::ClaimsForm({ Anima::MakeFilter({}, {}, true) }, flame) &&
+				  Anima::FilterLights(Anima::MakeFilter({ 0x23AA6u }, {}, true), flame));
 		}
 		// values read off the file set the tuning, a count rounded and never below 0
 		const std::array<float, 12> mine{ 4.0f, 2.0f, 0.0f, 1.0f, 0.5f, 6.0f, 0.1f, 1.0f, 1.5f, 0.75f, 2.0f, 5.0f };
@@ -940,6 +947,7 @@ int main()
 	Po3TweaksChecks::Run(Check);        // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	FloorLightChecks::Run(Check);
 	RowParkChecks::Run(Check);
+	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
 	std::printf("%d passed, %d failed\n", gPassed, gFailed);
 	if (gPassed + gFailed < kFloor) {
 		std::printf("FAIL: only %d checks ran, fewer than the floor %d\n", gPassed + gFailed, kFloor);

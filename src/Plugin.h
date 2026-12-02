@@ -40,13 +40,16 @@ namespace Plugin
 	[[nodiscard]] const char* LightingName(Lighting a_lighting);
 	[[nodiscard]] bool        InverseSquare();
 	[[nodiscard]] bool        LightLimitFix();
+	[[nodiscard]] bool        ShadowPatch();  // the Bottled Shaders Shadows download's marker: body glows cast shadows (Lighting.cpp)
 	// a row's strength under the Brightness slider, with the Vanilla share of the mods its numbers came from (Anima::TheirVanillaShare)
 	[[nodiscard]] float RowStrength(const Anima::Row& a_row, const Anima::Settings& a_s);
 
 	// ------------------------------------------------------------------ Settings.cpp: IlluminatedCreatureLightingNG\Settings.ini, written by the menu
 	void                          LoadSettings();
-	void                          LoadAdvanced();  // the Advanced Settings file, once at game start, before any light (Anima::gTuning)
-	bool                          SaveSettings();  // any thread; false when the file could not be written (logged)
+	void                          LoadAdvanced();             // the Advanced Settings file, once at game start, before any light (Anima::gTuning)
+	bool                          SaveSettings();             // any thread; false when the file could not be written (logged)
+	[[nodiscard]] bool            SettingsUnread() noexcept;  // the file is there and was not read whole: nothing saved this session
+	[[nodiscard]] std::string     AdvancedUnread();           // the Advanced Settings files not read whole, by name, or empty: their values are not used
 	[[nodiscard]] Anima::Settings SettingsNow();
 	void                          UpdateSettings(const std::function<void(Anima::Settings&)>& a_change);  // under the lock, clamped
 
@@ -124,6 +127,17 @@ namespace Plugin
 	inline constexpr std::size_t kSpellSiteBytes = 6 * 14;
 	// the call that sets a splash's copy up (CreatureLights.cpp InstallImpactCopied), one 5-byte call
 	inline constexpr std::size_t kImpactSiteBytes = 14;
+	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite, AE), one 5-byte call
+	inline constexpr std::size_t kStoreSiteBytes = 14;
+	// set once at data load when that call is hooked: a queued load's body is then noted at its store, on any thread, and the two
+	// Load3D hooks note no queued load
+	inline std::atomic<bool> gStoreHooked{ false };
+	// between a save's pre-load and its post-load (SaveLoading): a note that would hold a game object past the old world is not taken
+	inline std::atomic<bool> gSaveLoading{ false };
+	// any thread: a row names this reference's base and the object route is armed (two reads; the store hook's first test)
+	[[nodiscard]] bool ObjectCouldLight(RE::TESObjectREFR* a_ref) noexcept;
+	// a placed object's 3D stored, on any thread: the object route notes its id (ObjectLights.cpp)
+	void NoteObjectStored(RE::TESObjectREFR* a_ref) noexcept;
 	// the row that lights this art object (a row's art= line: a hit art, an enchantment's art); fixed after data load, any thread
 	[[nodiscard]] std::optional<std::size_t> ArtRow(const RE::BGSArtObject* a_art);
 	[[nodiscard]] bool                       AnyArtRows();
@@ -134,19 +148,21 @@ namespace Plugin
 	[[nodiscard]] std::optional<std::size_t> ImpactRowByModel(const char* a_model);
 
 	// ------------------------------------------------------------------ CreatureLights.cpp: the lights
-	void                                               InstallLights();                    // data load: a character's two 3D slots and the game's events
-	void                                               DropLights();                       // a game loads, or a new one starts
-	void                                               LookAround();                       // main thread: light every creature already loaded (after a game loads)
-	void                                               ApplyNow(bool a_othersToo = true);  // main thread: the settings onto every creature now (the menu); false while a slider moves: whose light shows cannot change
+	void                                               InstallLights();                       // data load: a character's two 3D slots and the game's events
+	void                                               DropLights();                          // a game loads, or a new one starts
+	void                                               SaveLoading(bool a_loading) noexcept;  // between a save's pre-load and post-load: no note holds a game object
+	void                                               LookAround();                          // main thread: light every creature already loaded (after a game loads)
+	void                                               ApplyNow(bool a_othersToo = true);     // main thread: the settings onto every creature now (the menu); false while a slider moves: whose light shows cannot change
 	[[nodiscard]] std::size_t                          LitCount();
-	[[nodiscard]] nlohmann::json                       LitReport();          // main thread: every creature lit now and its lights (DevBench)
-	[[nodiscard]] std::uint32_t                        LitAbilitiesNoted();  // how many applied abilities that carry a light the game's event announced (DevBench)
-	[[nodiscard]] std::uint32_t                        LightsHungAgain();    // how many creatures were still lit when a loading screen ended (DevBench)
-	[[nodiscard]] std::uint32_t                        CastLightsPutOut();   // how many casting lights a creature left up as its 3D went were put out (DevBench)
-	[[nodiscard]] std::size_t                          ArtLitCount();        // how many art objects carry a light of ours now (DevBench)
-	[[nodiscard]] std::size_t                          ImpactLitCount();     // how many impact particles were judged and not yet ended (DevBench)
-	[[nodiscard]] std::pair<std::uint64_t, RE::FormID> ImpactSeen();         // particles the impact hook looked at, the last one's impact record (DevBench)
-	[[nodiscard]] std::vector<std::string>             ImpactModelsSeen();   // the newest model names of particles no row's impact record named (DevBench)
+	[[nodiscard]] nlohmann::json                       LitReport();                    // main thread: every creature lit now and its lights (DevBench)
+	[[nodiscard]] std::uint32_t                        LitAbilitiesNoted();            // how many applied abilities that carry a light the game's event announced (DevBench)
+	[[nodiscard]] std::uint32_t                        LightsHungAgain();              // how many creatures were still lit when a loading screen ended (DevBench)
+	[[nodiscard]] std::uint32_t                        CastLightsPutOut();             // how many casting lights a creature left up as its 3D went were put out (DevBench)
+	[[nodiscard]] std::uint32_t                        StoresSeen(bool a_mainThread);  // creatures whose stored 3D the store hook saw, per thread (DevBench)
+	[[nodiscard]] std::size_t                          ArtLitCount();                  // how many art objects carry a light of ours now (DevBench)
+	[[nodiscard]] std::size_t                          ImpactLitCount();               // how many impact particles were judged and not yet ended (DevBench)
+	[[nodiscard]] std::pair<std::uint64_t, RE::FormID> ImpactSeen();                   // particles the impact hook looked at, the last one's impact record (DevBench)
+	[[nodiscard]] std::vector<std::string>             ImpactModelsSeen();             // the newest model names of particles no row's impact record named (DevBench)
 	// main thread: a light of ours dressed from its row, the settings and the player's picked color (the object lights share it)
 	void DressRowLight(RE::NiPointLight* a_light, std::size_t a_row, const Anima::Settings& a_s);
 

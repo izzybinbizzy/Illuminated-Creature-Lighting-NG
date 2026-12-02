@@ -21,6 +21,8 @@
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 
+#include <utility>
+
 namespace Plugin
 {
 	namespace
@@ -68,6 +70,8 @@ namespace Plugin
 		std::atomic<std::uint32_t> gHungAgain{ 0 };
 		// how many casting lights a creature left up as its 3D went were put out (the game check for his 580); main thread only
 		std::atomic<std::uint32_t> gCastLightsOut{ 0 };
+		// creatures a row could light whose stored 3D Store3D's event call saw: [0] on the main thread, [1] on another (DevBench)
+		std::array<std::atomic<std::uint32_t>, 2> gStoresSeen{};
 
 		// dark until noticed: an ease that waits for its hand-over is looked at once a frame for the longest ease and two seconds more of
 		// game time (unpaused frames' own seconds, whatever the frame rate) - a light nothing updates never runs its keys out
@@ -99,11 +103,20 @@ namespace Plugin
 		{
 			RE::NiPointer<RE::NiPointLight> light;
 			RE::NiPointer<RE::BSLight>      bs;
-			std::size_t                     row{ 0 };  // its row, kept so a settings change re-dresses or re-hangs it
+			std::size_t                     row{ 0 };    // its row, kept so a settings change re-dresses or re-hangs it
+			std::uint64_t                   claim{ 0 };  // which claim of this particle's address it is: a note of an earlier particle there is dropped
+		};
+		// a claimed particle whose light is hung later (its update ran off the main thread, or a settings change re-hangs it)
+		struct ImpactHang
+		{
+			const RE::BSTempEffectParticle* particle{ nullptr };
+			std::size_t                     row{ 0 };
+			std::uint64_t                   claim{ 0 };
 		};
 		std::mutex                                                     gImpactLock;
 		std::unordered_map<const RE::BSTempEffectParticle*, ImpactOne> gImpactLit;  // under gImpactLock; no light = judged, nothing hung
 		std::atomic<std::size_t>                                       gImpactCount{ 0 };
+		std::atomic<std::uint64_t>                                     gImpactClaims{ 0 };
 		// the main thread, recorded at install (data load runs on it): a particle updated anywhere else has its light hung by the task
 		std::uint32_t              gMainThread{ 0 };
 		std::atomic<std::uint64_t> gImpactSeen{ 0 };        // splashes whose copy the game set up while an impact row exists
@@ -400,24 +413,26 @@ namespace Plugin
 		}
 
 		// any thread: the particle is judged once - an entry with its row claims it, and its end (Detach, a free) clears the entry
-		[[nodiscard]] bool ClaimImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row)
+		[[nodiscard]] std::optional<std::uint64_t> ClaimImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row)
 		{
+			const auto       claim = gImpactClaims.fetch_add(1, std::memory_order_relaxed) + 1;
 			std::scoped_lock l{ gImpactLock };
-			const bool       claimed = gImpactLit.try_emplace(a_particle, ImpactOne{ {}, {}, a_row }).second;
+			const bool       claimed = gImpactLit.try_emplace(a_particle, ImpactOne{ {}, {}, a_row, claim }).second;
 			gImpactCount = gImpactLit.size();
-			return claimed;
+			return claimed ? std::optional<std::uint64_t>(claim) : std::nullopt;
 		}
 
 		// main thread: one light of its row on a claimed particle still in the world; a particle that ended meanwhile (its entry cleared, or its
 		// copy no longer in the scene) gets none, and one that ends while the light is made has it taken off at once
-		void HangImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row)
+		void HangImpact(const RE::BSTempEffectParticle* a_particle, std::size_t a_row, std::uint64_t a_claim)
 		{
 			// the copy is read under the lock its end takes the entry out under: the detach and the free clear the entry before the game lets go
-			// of the copy, so a copy read here is held by us from then on, or never read
+			// of the copy, so a copy read here is held by us from then on, or never read. Only this claim's entry counts: an ended particle's
+			// address can be a new particle's by the time its note is read
 			RE::NiPointer<RE::NiAVObject> object;
 			{
 				std::scoped_lock l{ gImpactLock };
-				if (!gImpactLit.contains(a_particle)) {
+				if (const auto it = gImpactLit.find(a_particle); it == gImpactLit.end() || it->second.claim != a_claim) {
 					return;
 				}
 				object = a_particle->particleObject;
@@ -436,7 +451,7 @@ namespace Plugin
 				Dress(light, row, RowStrength(row, s), s, std::nullopt);
 				RE::NiPointer<RE::BSLight> bs(LightKit::Hang(node, light, scene, 1.0f, true));
 				if (bs) {
-					one = { RE::NiPointer<RE::NiPointLight>(light), bs, a_row };
+					one = { RE::NiPointer<RE::NiPointLight>(light), bs, a_row, a_claim };
 				}
 			}
 			if (!one.bs) {
@@ -444,7 +459,7 @@ namespace Plugin
 			}
 			{
 				std::scoped_lock l{ gImpactLock };
-				if (const auto it = gImpactLit.find(a_particle); it != gImpactLit.end()) {
+				if (const auto it = gImpactLit.find(a_particle); it != gImpactLit.end() && it->second.claim == a_claim) {
 					// two hang tasks for one particle (a settings change re-hung it between them): one tracked light, never two
 					TakeImpact(it->second, scene);
 					it->second = std::move(one);
@@ -458,8 +473,8 @@ namespace Plugin
 		// row no longer shows, or hung when its row shows now and it had none (the game sets each splash's copy up only once)
 		void RedressImpacts(const Anima::Settings& a_s)
 		{
-			auto*                                                                scene = LightKit::Scene();
-			std::vector<std::pair<const RE::BSTempEffectParticle*, std::size_t>> hang;
+			auto*                   scene = LightKit::Scene();
+			std::vector<ImpactHang> hang;
 			{
 				std::scoped_lock l{ gImpactLock };
 				for (auto& [particle, one] : gImpactLit) {
@@ -468,16 +483,18 @@ namespace Plugin
 						Dress(one.light.get(), Rows()[one.row], RowStrength(Rows()[one.row], a_s), a_s, std::nullopt);
 					} else if (one.light) {
 						const auto row = one.row;
+						const auto claim = one.claim;
 						TakeImpact(one, scene);
 						one.row = row;
+						one.claim = claim;
 					} else if (shows) {
-						hang.emplace_back(particle, one.row);
+						hang.push_back({ particle, one.row, one.claim });
 					}
 				}
 			}
 			// HangImpact reads each particle only under the lock, and only while its entry stands
-			for (const auto& [particle, row] : hang) {
-				HangImpact(particle, row);
+			for (const auto& h : hang) {
+				HangImpact(h.particle, h.row, h.claim);
 			}
 		}
 
@@ -582,6 +599,8 @@ namespace Plugin
 			lit.seed = id * 2654435761u;
 			lit.dying = a_actor->IsDead();
 			lit.loading = stored == nullptr;
+			// with the Bottled Shaders Shadows download one body glow light per creature casts the shadow (Bottled has few slots)
+			bool casterLeft = ShadowPatch();
 			for (const auto i : rowIds) {
 				const auto& row = Rows()[i];
 				auto*       bone = BoneFor(root, row);
@@ -600,11 +619,14 @@ namespace Plugin
 					light->local.translate = { p.x, p.y, p.z };
 					light->GetLightRuntimeData().radius.x = -1.0f;  // the clone's own may equal ours: Dress attenuates it at once
 					Dress(light, row, strength, a_s, PickedColor(i));
-					// not portal strict: a creature's glow goes through doorways with it
-					RE::NiPointer<RE::BSLight> bs(LightKit::Hang(node, light, scene, 1.0f, false));
+					// not portal strict: a creature's glow goes through doorways with it; the caster goes to the first glow light the
+					// scene takes, so a refused one hands it on
+					const bool                 cast = casterLeft && row.kind == Anima::Kind::kGlow;
+					RE::NiPointer<RE::BSLight> bs(LightKit::Hang(node, light, scene, 1.0f, false, cast));
 					if (!bs) {
 						continue;
 					}
+					casterLeft = casterLeft && !cast;
 					One one{ RE::NiPointer<RE::NiPointLight>(light), bs, {}, {}, {}, {}, i, light->GetLightRuntimeData().fade, false };
 					if (const auto shape = ShapeOf(row, a_s); !lit.dying && shape != Pulse::Kind::kNone) {
 						one.loop = MakeKeys(Anima::FadeKeys(one.fade, shape, lit.seed, Anima::kLoopSeconds, false));
@@ -907,7 +929,8 @@ namespace Plugin
 			}
 		}
 
-		// a character's 3D came or went; node: the body a load returned, kept alive until the task hangs lights on it
+		// a character's 3D came or went, by its form id: the task finds the actor and its stored body. node: only a queued load's body where
+		// no store call is hooked (SE / VR), which the game stores later and announces nowhere - held until the task hangs lights on it
 		struct Loaded
 		{
 			RE::FormID                    id{ 0 };
@@ -928,15 +951,18 @@ namespace Plugin
 			std::vector<std::uint32_t>              artOn, artOff;  // art effects whose art a row names: started, ended (their ids)
 			std::vector<ImpactOne>                  impactGone;     // an impact's light whose particle ended: taken off the scene here
 			// a claimed particle whose update ran off the main thread, held until its light is hung here
-			std::vector<std::pair<RE::NiPointer<RE::BSTempEffectParticle>, std::size_t>> impactHang;
-			std::vector<std::pair<RE::FormID, RE::FormID>>                               worn;       // id, the ability's effect that carries a light
-			std::vector<std::pair<RE::FormID, bool>>                                     furniture;  // id, true = got up (AsleepUndead)
+			std::vector<ImpactHang>                        impactHang;
+			std::vector<std::pair<RE::FormID, RE::FormID>> worn;       // id, the ability's effect that carries a light
+			std::vector<std::pair<RE::FormID, bool>>       furniture;  // id, true = got up (AsleepUndead)
 			// a casting light still up when its caster's 3D went: the game leaves it in the scene with nobody there
 			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>> castLights;
 			bool                                                           pick{ false };  // her cell changed, or a creature finished dying
 			std::atomic<bool>                                              any{ false };
 		};
 		Noted gNoted;
+		// gSaveLoading (Plugin.h): between a save's pre-load and its post-load a note that holds a game object (a carried body, an old
+		// casting light) is not taken - it would outlive the old world. A note by form id needs no such gate: after the load its id is
+		// the live actor's (its new body) or nothing, and the post-load look round lights every creature from its stored body
 
 		// art effects' ends are noted only while an art light of ours is up or one waits to be hung (main thread, after every relight)
 		void RearmArt()
@@ -1050,18 +1076,18 @@ namespace Plugin
 			if (!gNoted.any.exchange(false)) {
 				return;
 			}
-			const LightKit::Cost::Scope                                                  cost(kCostSlot, "creature events");
-			const auto                                                                   s = SettingsNow();
-			std::vector<Loaded>                                                          loaded;
-			std::vector<RE::FormID>                                                      died, cast, calm, art;
-			std::vector<std::pair<RE::FormID, bool>>                                     furniture;
-			std::vector<std::pair<RE::FormID, int>>                                      notice;
-			std::vector<std::pair<RE::FormID, RE::FormID>>                               worn;
-			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>>               castLights;
-			std::vector<std::uint32_t>                                                   artOn, artOff;
-			std::vector<ImpactOne>                                                       impactGone;
-			std::vector<std::pair<RE::NiPointer<RE::BSTempEffectParticle>, std::size_t>> impactHang;
-			bool                                                                         pick = false;
+			const LightKit::Cost::Scope                                    cost(kCostSlot, "creature events");
+			const auto                                                     s = SettingsNow();
+			std::vector<Loaded>                                            loaded;
+			std::vector<RE::FormID>                                        died, cast, calm, art;
+			std::vector<std::pair<RE::FormID, bool>>                       furniture;
+			std::vector<std::pair<RE::FormID, int>>                        notice;
+			std::vector<std::pair<RE::FormID, RE::FormID>>                 worn;
+			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>> castLights;
+			std::vector<std::uint32_t>                                     artOn, artOff;
+			std::vector<ImpactOne>                                         impactGone;
+			std::vector<ImpactHang>                                        impactHang;
+			bool                                                           pick = false;
 			{
 				std::scoped_lock l{ gNoted.lock };
 				loaded.swap(gNoted.loaded);
@@ -1100,8 +1126,8 @@ namespace Plugin
 			for (auto& one : impactGone) {
 				TakeImpact(one, LightKit::Scene());
 			}
-			for (const auto& [particle, row] : impactHang) {
-				HangImpact(particle.get(), row);
+			for (const auto& h : impactHang) {
+				HangImpact(h.particle, h.row, h.claim);
 			}
 			Arrivals                             arrivals;
 			std::optional<LightKit::Cost::Scope> loadedCost;
@@ -1205,11 +1231,57 @@ namespace Plugin
 			static RE::NiAVObject* thunk(RE::Character* a_this, bool a_background)
 			{
 				auto* node = func(a_this, a_background);
-				if (node && CouldLight(a_this)) {
-					const auto id = a_this->GetFormID();
-					Note([id, node]() { gNoted.loaded.push_back({ id, true, RE::NiPointer<RE::NiAVObject>(node) }); });
+				// a queued load's body is noted at its store, on any thread, where that call is hooked (StoreEvent): nothing here then.
+				// A load that is not queued is stored before the task runs, so its note carries only the id; a queued one where no store
+				// call is hooked (SE / VR) carries its body, and not while a save loads (the post-load look round takes it from its store)
+				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
+				const bool carry = a_background && !hooked;
+				if (node && !(a_background && hooked) && !(carry && gSaveLoading.load(std::memory_order_acquire)) && CouldLight(a_this)) {
+					const auto                    id = a_this->GetFormID();
+					RE::NiPointer<RE::NiAVObject> body(carry ? node : nullptr);
+					Note([id, carry, &body]() {
+						// read again under gNoted.lock, the lock a save's pre-load clears the notes under: a body carried past it would outlive its world
+						if (carry && gSaveLoading.load(std::memory_order_acquire)) {
+							return;
+						}
+						gNoted.loaded.push_back({ id, true, std::move(body) });
+					});
 				}
 				return node;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// every 3D a reference is given passes Store3D's (19730) call into its loaded event at +0x106 (19731), whichever of Store3D's ten
+		// callers stored it - a placed creature's queued load passes neither task call (13005 +0x24, 13015 +0xBD). A creature is noted on
+		// any thread by its id alone after the game's call (Load3D's way for a load that is not queued), never off the main thread while a
+		// save loads; a row's object the same way. Each thread's count reads in devbench. 19731 reads no third or fourth register and
+		// Store3D uses no return (read in the exe). Every reference passes here, statics too, so the table reads that rule one out come
+		// first; the notes themselves are guarded
+		struct StoreEvent
+		{
+			static void thunk(RE::TESObjectREFR* a_ref, RE::NiAVObject* a_node)
+			{
+				func(a_ref, a_node);
+				if (!a_ref || !a_node) {
+					return;
+				}
+				auto* actor = a_ref->As<RE::Character>();
+				if (actor ? !CouldLight(actor) : !ObjectCouldLight(a_ref)) {
+					return;
+				}
+				const bool main = REX::W32::GetCurrentThreadId() == gMainThread;
+				if (!main && gSaveLoading.load(std::memory_order_acquire)) {
+					return;
+				}
+				if (!actor) {
+					NoteObjectStored(a_ref);
+					return;
+				}
+				++gStoresSeen[main ? 0 : 1];
+				const auto id = actor->GetFormID();
+				// stored already: the task reads it off the actor, so the note holds nothing
+				Note([id]() { gNoted.loaded.push_back({ id, true, {} }); });
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -1230,6 +1302,10 @@ namespace Plugin
 				}
 			}
 			if (up.empty()) {
+				return;
+			}
+			// an old world's casting light, while a save loads, goes with that world: no note holds it past the load
+			if (gSaveLoading.load(std::memory_order_acquire)) {
 				return;
 			}
 			const auto id = a_actor->GetFormID();
@@ -1370,13 +1446,18 @@ namespace Plugin
 				NoteRootName(a_this->particleObject->name.c_str());
 				return;
 			}
-			if (!ClaimImpact(a_this, *row)) {
+			// a save loading: nothing is claimed or hung, so no light of ours waits on a release whose note would be dropped
+			if (gSaveLoading.load(std::memory_order_acquire)) {
+				return;
+			}
+			const auto claim = ClaimImpact(a_this, *row);
+			if (!claim) {
 				return;
 			}
 			if (REX::W32::GetCurrentThreadId() == gMainThread) {
-				HangImpact(a_this, *row);
+				HangImpact(a_this, *row, *claim);
 			} else {
-				Note([a_this, row]() { gNoted.impactHang.emplace_back(RE::NiPointer<RE::BSTempEffectParticle>(a_this), *row); });
+				Note([a_this, row, claim]() { gNoted.impactHang.push_back({ a_this, *row, *claim }); });
 			}
 		}
 
@@ -1629,6 +1710,35 @@ namespace Plugin
 			ImpactFree::func = particle.write_vfunc(0x00, ImpactFree::thunk);
 			SKSE::log::info("impact rows: a splash is lit at the call that sets its copy up (+0x{:X} in the exe)", site - REL::Module::get().base());
 		}
+
+		// Store3D's one call into its loaded event (1.6.1170: 19730 +0x106 -> 19731, the Signatures rows), checked before it is written;
+		// the Load3D hooks stop noting a queued load only when it is in. Only the build whose site was read and tested takes it, judged
+		// before any id is looked up (a missing id would stop the game); SE, VR and other AE builds keep noting a queued load at Load3D
+		void InstallStoreSite()
+		{
+			if (!REL::Module::IsAE() || REL::Module::get().version() != REL::Version{ 1, 6, 1170, 0 }) {
+				SKSE::log::info("bodies: noted at Load3D (the store call is read and tested on 1.6.1170 only)");
+				return;
+			}
+			auto&        trampoline = SKSE::GetTrampoline();
+			const auto   event = REL::Relocation<std::uintptr_t>{ REL::ID(19731) }.address();
+			const auto   site = REL::Relocation<std::uintptr_t>{ REL::ID(19730) }.address() + 0x106;
+			std::int32_t rel = 0;
+			const bool   call = LightKit::IsCallAt(site);
+			if (call) {
+				std::memcpy(&rel, reinterpret_cast<const void*>(site + 1), sizeof(rel));
+			}
+			if (!call || site + 5 + static_cast<std::intptr_t>(rel) != event || trampoline.free_size() < kStoreSiteBytes) {
+				SKSE::log::warn(
+					"bodies: Store3D's call into its loaded event was not found as read (another shape, or another plugin changed it) or the "
+					"trampoline is full; a queued load is noted at Load3D");
+				return;
+			}
+			StoreEvent::func = trampoline.write_call<5>(site, StoreEvent::thunk);
+			gStoreHooked = true;
+			SKSE::log::info("bodies: a queued load is noted at its store, on any thread (Store3D's event call, +0x{:X} in the exe)",
+				site - REL::Module::get().base());
+		}
 	}
 
 	void InstallLights()
@@ -1650,6 +1760,7 @@ namespace Plugin
 		REL::Relocation<std::uintptr_t> vtbl{ RE::Character::VTABLE[0] };
 		Load3D::func = vtbl.write_vfunc(0x6A, Load3D::thunk);
 		Set3D::func = vtbl.write_vfunc(0x6C, Set3D::thunk);
+		InstallStoreSite();
 		// after Light Placer's own hook of this slot (its hooks go in at plugin load, ours at data load), so its lights are there; none with no file to answer
 		gWatchTheirArt = OthersLightBodies();
 		REL::Relocation<std::uintptr_t> art{ RE::ModelReferenceEffect::VTABLE[0] };
@@ -1665,6 +1776,17 @@ namespace Plugin
 		}
 		SKSE::log::info("lights follow the game's events; their motion is the game's own dimmer controllers (light cap {})", Cap());
 		InstallObjectLights();
+	}
+
+	void SaveLoading(bool a_loading) noexcept
+	{
+		gSaveLoading.store(a_loading, std::memory_order_release);
+		if (a_loading) {
+			// devbench's store counts are per loaded game
+			for (auto& seen : gStoresSeen) {
+				seen.store(0);
+			}
+		}
 	}
 
 	void DropLights()
@@ -1753,6 +1875,7 @@ namespace Plugin
 	std::uint32_t LightsHungAgain() { return gHungAgain.load(); }
 
 	std::uint32_t CastLightsPutOut() { return gCastLightsOut.load(); }
+	std::uint32_t StoresSeen(bool a_mainThread) { return gStoresSeen[a_mainThread ? 0 : 1].load(); }
 
 	std::size_t ArtLitCount() { return gArtLit.size(); }
 

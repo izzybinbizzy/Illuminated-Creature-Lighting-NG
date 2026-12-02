@@ -560,7 +560,12 @@ namespace Plugin
 		// her own summons and followers have nothing to notice: dark until noticed is for the creatures she meets, so these stay lit
 		[[nodiscard]] bool OnHerSide(const RE::Actor* a_actor)
 		{
-			return a_actor && (a_actor->IsCommandedActor() || a_actor->IsPlayerTeammate());
+			if (!a_actor) {
+				return false;
+			}
+			// a summon counts only when she commands it: an enemy mage's atronach is a creature she meets
+			const auto commander = a_actor->IsCommandedActor() ? a_actor->GetCommandingActor() : RE::NiPointer<RE::Actor>();
+			return (commander && commander.get() == RE::PlayerCharacter::GetSingleton()) || a_actor->IsPlayerTeammate();
 		}
 
 		// lights this creature when a row names it and the settings show it; drops its lights when not. a_loading: the body its load
@@ -1199,8 +1204,10 @@ namespace Plugin
 			// after the calm ones' flicker is back: dark until noticed eases each to its fight's share
 			if (s.noticed) {
 				for (const auto& [id, state] : notice) {
-					if (const auto it = gLit.find(id); it != gLit.end() && !OnHerSide(RE::TESForm::LookupByID<RE::Actor>(id))) {
-						ApplyNotice(it->second, Anima::NoticeShare(state), s, false);
+					if (const auto it = gLit.find(id); it != gLit.end()) {
+						// one that has come over to her side since it was lit is eased back to full, never left at its last share
+						const bool hers = OnHerSide(RE::TESForm::LookupByID<RE::Actor>(id));
+						ApplyNotice(it->second, hers ? 1.0f : Anima::NoticeShare(state), s, false);
 					}
 				}
 			}

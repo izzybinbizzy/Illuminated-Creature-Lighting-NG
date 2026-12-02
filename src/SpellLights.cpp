@@ -560,9 +560,11 @@ namespace Plugin
 		if (ArtLeftToLightPlacer() || LightingFound() != Lighting::kShaders) {
 			return;
 		}
-		SKSE::log::error("Light Placer is required on Community Shaders and is not loaded - this mod lights the spell art glow itself until it is installed");
-		const auto text = std::format("{} needs Light Placer on Community Shaders. Install Light Placer from Nexus (mod 127557).", a_mod);
-		RE::DebugMessageBox(text.c_str());
+		// the log only, never a box in the player's game: the page and READ ME name the requirement
+		SKSE::log::error(
+			"{}: Light Placer (Nexus 127557) is not loaded on Community Shaders - this mod lights the spell art glow itself "
+			"until it is installed",
+			a_mod);
 	}
 
 	void ReadSpellRecords()

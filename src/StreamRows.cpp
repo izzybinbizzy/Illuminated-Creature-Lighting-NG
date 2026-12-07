@@ -39,8 +39,8 @@ namespace StreamRows
 		bool  CloudOn(RE::FormID a_base) { return gHost.cloudOn && gHost.cloudOn(a_base); }
 		float OwnStrength(const Recipe& a_rec) { return gHost.strength && a_rec.strengthKey != 0 ? gHost.strength(a_rec.strengthKey) : 1.0f; }
 
-		// the same row lifted the ground 3-33 per band on Community Shaders, 9-24 on Vanilla and 33-72 on ENB (2026-10-20 18:29-18:43):
-		// Vanilla brighter, ENB softer, to align with Community Shaders
+		// the same row lifts the ground less on Vanilla and more on ENB than on Community Shaders: Vanilla brighter, ENB softer, so
+		// all three match
 		[[nodiscard]] float RowStrengthFor(int a_lighting)
 		{
 			switch (a_lighting) {
@@ -398,6 +398,7 @@ namespace StreamRows
 				const auto                        kind = flickers && shaped ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
 				const auto                        seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
 				const auto                        toLocal = live.root->world.Invert();
+				const float                       own = OwnStrength(rec->second);
 				static std::vector<BeamRow::Spot> row;  // main thread; its storage kept from row to row and frame to frame
 				BeamRow::Lay(row, length, static_cast<int>(live.lights.size()), rec->second.reach, kRowHeight);
 				for (std::size_t i = 0; i < live.lights.size(); ++i) {
@@ -415,7 +416,6 @@ namespace StreamRows
 					// the radius is the scene's own units - the root's scale moves a child light's place, never its radius
 					const float reach = s.reach * reachPct * RowReachFor(LightingNow());
 					// at full strength five lights wash a stream out white off Community Shaders
-					const float own = OwnStrength(rec->second);
 					const float want = rec->second.fade * s.strength * bright * own * (isl ? 1.0f : kRowPlain);
 					// a dimmer Brightness lowers the cap too, so the sliders still reach a capped row
 					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(rowBright * own, 1.0f) : 0.0f);

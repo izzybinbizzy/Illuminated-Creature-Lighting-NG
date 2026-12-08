@@ -24,10 +24,10 @@ namespace Plugin
 		constexpr const char* kKey = "creaturelighting";
 
 		constexpr const char* kDescriptor =
-			R"json({"description":"Illuminated - Creature Lighting NG - the lighting found (automatic), the settings (the creatures switched off one by one among them), the creatures files read, the creature switches by group, the other creature lighting mods installed and the creatures each one lights too (ours replaces it there unless its switch gives them back), every creature lit around the player now with each light's color, fade, radius and its death / cast state, how many abilities that carry a light the game's apply event announced, how many casting lights a creature left up as its 3D went were put out, how many art objects (a hit art, an enchantment's art) carry a light of ours now, how many impact splashes do, the stream rows (rows and row lights now, and hung since the game started), and the cost in microseconds and the call count of the task that acts on what was noted. Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
+			R"json({"description":"Illuminated - Creature Lighting NG - the lighting found (automatic), the settings (the creatures switched off one by one, each creature's own brightness and the creatures kept lit among them), the creatures files read, the creature switches by group, the other creature lighting mods installed and the creatures each one lights too (ours replaces it there unless its switch gives them back), every creature lit around the player now with each light's color, fade, radius and its death / cast state, how many abilities that carry a light the game's apply event announced, how many casting lights a creature left up as its 3D went were put out, how many art objects (a hit art, an enchantment's art) carry a light of ours now, how many impact splashes do, the stream rows (rows and row lights now, and hung since the game started), and the cost in microseconds and the call count of the task that acts on what was noted. Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
 
 		constexpr const char* kTool =
-			R"json({"description":"Illuminated - Creature Lighting NG (lights creatures): change its settings the way its menu does, or light the creatures around the player again. action=set changes one setting (saved, then applied on the main thread) and replies with the state after it: lights (0/1), glow / spell / burst / eyes / machines (0/1, the five kinds), natural (0/1, ice, wind, water and stone creatures), brightness (10-300, percent), reach (25-300, percent), flicker / deathFade / castSurge (0/1), darkUntilNoticed (0/1, a creature's lights wait until it notices the player, rising while it searches, full in combat), noticeFlicker (0/1, with darkUntilNoticed a light flickers once it has faded up; 0 holds it steady), noGlowUndead (0/1, draugr and skeletons are lit even where a replacer emptied the draugr eye art; inspect's blankGlowArt says whether one did), TheirsEmissive / TheirsElementals / TheirsDarenii / TheirsLuminous / TheirsEnhanced / TheirsIlluminatedAtronachs / TheirsEnbShaderLights / TheirsOther (0/1, that mod's creatures keep its own light and ours goes off on them; TheirsEnbShaderLights = powerofthree's ENB Lights For Effect Shaders on our ghost shaders; TheirsOther = every other mod that lights one of our creatures); CenturionSteam (0/1, the Dwarven Centurion's steam and the steam spells that use it); AshHand (0/1, the ash glow in the hands while the ash spells are cast); creature:<name> (0/1, one creature's own switch, a name from inspect's creatureList); menuPage (a test, never saved: 1 = the settings page in a window of its own for a picture, 0 = closed). action=rescan drops every light and lights the creatures around the player again at once. Read state with inspect kind=creaturelighting.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["set","rescan"]},"setting":{"anyOf":[{"type":"string","enum":["lights","glow","spell","burst","eyes","machines","natural","brightness","reach","flicker","deathFade","castSurge","darkUntilNoticed","noticeFlicker","noGlowUndead","TheirsEmissive","TheirsElementals","TheirsDarenii","TheirsLuminous","TheirsEnhanced","TheirsIlluminatedAtronachs","TheirsEnbShaderLights","TheirsOther","CenturionSteam","AshHand","menuPage"]},{"type":"string","pattern":"^creature:.+"}]},"value":{"type":"number"}},"required":["action"]}})json";
+			R"json({"description":"Illuminated - Creature Lighting NG (lights creatures): change its settings the way its menu does, or light the creatures around the player again. action=set changes one setting (saved, then applied on the main thread) and replies with the state after it: lights (0/1), glow / spell / burst / eyes / machines (0/1, the five kinds), natural (0/1, ice, wind, water and stone creatures), brightness (10-300, percent), reach (25-300, percent), flicker / deathFade / castSurge (0/1), darkUntilNoticed (0/1, a creature's lights wait until it notices the player, rising while it searches, full in combat), noticeFlicker (0/1, with darkUntilNoticed a light flickers once it has faded up; 0 holds it steady), noGlowUndead (0/1, draugr and skeletons are lit even where a replacer emptied the draugr eye art; inspect's blankGlowArt says whether one did), TheirsEmissive / TheirsElementals / TheirsDarenii / TheirsLuminous / TheirsEnhanced / TheirsIlluminatedAtronachs / TheirsEnbShaderLights / TheirsOther (0/1, that mod's creatures keep its own light and ours goes off on them; TheirsEnbShaderLights = powerofthree's ENB Lights For Effect Shaders on our ghost shaders; TheirsOther = every other mod that lights one of our creatures); CenturionSteam (0/1, the Dwarven Centurion's steam and the steam spells that use it); AshHand (0/1, the ash glow in the hands while the ash spells are cast); creature:<name> (0/1, one creature's own switch, a name from inspect's creatureList); brightness:<name> (10-300, percent of brightness, that creature's own lights); alwaysLit:<name> (0/1, that creature stays lit under darkUntilNoticed and asleep); menuPage (a test, never saved: 1 = the settings page in a window of its own for a picture, 0 = closed). action=rescan drops every light and lights the creatures around the player again at once. Read state with inspect kind=creaturelighting.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["set","rescan"]},"setting":{"anyOf":[{"type":"string","enum":["lights","glow","spell","burst","eyes","machines","natural","brightness","reach","flicker","deathFade","castSurge","darkUntilNoticed","noticeFlicker","noGlowUndead","TheirsEmissive","TheirsElementals","TheirsDarenii","TheirsLuminous","TheirsEnhanced","TheirsIlluminatedAtronachs","TheirsEnbShaderLights","TheirsOther","CenturionSteam","AshHand","menuPage"]},{"type":"string","pattern":"^(creature|brightness|alwaysLit):.+"}]},"value":{"type":"number"}},"required":["action"]}})json";
 
 		// a creature's switch covers its spells: whether a creature is switched off, and the spell lights the switches culled on their casters since the game started
 		json SwitchCullsJson()
@@ -63,6 +63,20 @@ namespace Plugin
 				}
 			}
 			j["creaturesOff"] = std::move(off);
+			json bright = json::object();
+			if (a_s.creatureBrightness) {
+				for (const auto& [creature, pct] : *a_s.creatureBrightness) {
+					bright[creature] = pct;
+				}
+			}
+			j["creatureBrightness"] = std::move(bright);
+			json kept = json::array();
+			if (a_s.alwaysLit) {
+				for (const auto& creature : *a_s.alwaysLit) {
+					kept.push_back(creature);
+				}
+			}
+			j["alwaysLit"] = std::move(kept);
 			return j;
 		}
 
@@ -174,14 +188,18 @@ namespace Plugin
 					return [i, on](Anima::Settings& a_s) { a_s.extras[i] = on; };
 				}
 			}
-			// creature:<name> - one creature's menu switch; only a creature the menu lists
-			if (constexpr std::string_view prefix = "creature:"; a_key.starts_with(prefix)) {
-				std::string creature = a_key.substr(prefix.size());
-				for (const auto& [group, creatures] : CreatureList()) {
-					if (std::ranges::find(creatures, creature) != creatures.end()) {
-						return [creature, on](Anima::Settings& a_s) { Anima::SetCreatureOn(a_s, creature, on); };
-					}
-				}
+			// creature:<name>, brightness:<name>, alwaysLit:<name> - one creature's menu row; only a creature the menu lists
+			const auto listed = [](std::string_view a_name) {
+				return std::ranges::any_of(CreatureList(), [&](const auto& a_group) { return std::ranges::find(a_group.second, a_name) != a_group.second.end(); });
+			};
+			if (constexpr std::string_view prefix = "creature:"; a_key.starts_with(prefix) && listed(a_key.substr(prefix.size()))) {
+				return [creature = a_key.substr(prefix.size()), on](Anima::Settings& a_s) { Anima::SetCreatureOn(a_s, creature, on); };
+			}
+			if (constexpr std::string_view prefix = "brightness:"; a_key.starts_with(prefix) && listed(a_key.substr(prefix.size()))) {
+				return [creature = a_key.substr(prefix.size()), a_v](Anima::Settings& a_s) { Anima::SetCreatureBrightness(a_s, creature, a_v); };
+			}
+			if (constexpr std::string_view prefix = "alwaysLit:"; a_key.starts_with(prefix) && listed(a_key.substr(prefix.size()))) {
+				return [creature = a_key.substr(prefix.size()), on](Anima::Settings& a_s) { Anima::SetAlwaysLit(a_s, creature, on); };
 			}
 			return {};
 		}

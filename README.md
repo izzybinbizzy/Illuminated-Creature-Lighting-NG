@@ -10,7 +10,8 @@ The plugin of Illuminated - Creature Lighting NG, an all-in-one lighting mod for
   dwarven machines and the creatures of the mods its creatures files name. Each light rides the creature's own bones.
 - The spells creatures use and their explosions are lit through the game's own light records; the creature beams and breaths as rows
   of light along them (the shared StreamRows module); an impact's splash and a hit or enchantment art by a light of ours on it.
-- A switch per creature in the menu turns that creature's own lights (body, eyes, machines) off and on.
+- A switch per creature in the menu turns that creature's own lights (body, eyes, machines) off and on. Beside it, the creature's own
+  Brightness (a share of the main Brightness) and Always lit (lit even under Dark until noticed and while it sleeps).
 - Finds the lighting by itself (Community Shaders with or without Light Placer, ENB, Vanilla) and makes each light for it.
 - Where another creature lighting mod lights a creature, ours replaces its light there by default: a Light Placer light is hidden
   with Light Placer's own script bit and culled flag, a lit ability's light is culled, never removed or rewritten otherwise. A switch per mod gives

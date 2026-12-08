@@ -4,7 +4,7 @@
 //
 // The SKSE Menu Framework page - every setting this mod has (settings live in the SKSE menu only). One page: what was found,
 // the lights' switch, the kinds, the one switch for elements that should not glow, the lights of their own switch, Brightness, Reach, the three ways a
-// light moves, a checkbox per creature, Other Mods' Lights - one switch per other creature lighting mod that is installed - and Advanced.
+// light moves, a switch, brightness and Always lit per creature, Other Mods' Lights - one switch per other creature lighting mod that is installed - and Advanced.
 // A change is saved and applied on the game's main thread when it is let go.
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -190,7 +190,7 @@ namespace Plugin
 			Field(T("Glow when casting"), &Anima::Settings::surge, T("A creature's light brightens briefly while it casts or breathes."));
 			Field(T("Dark until noticed"), &Anima::Settings::noticed, T("A creature stays dark until it notices the player, then its light fades up (off by default)."));
 
-			// one dropdown, a sub-dropdown per creatures file, a checkbox beside each creature
+			// one dropdown, a sub-dropdown per creatures file; beside each creature its checkbox, its own brightness and its Always lit
 			if (const auto& list = CreatureList(); !list.empty()) {
 				Header(Icon::kBulb, T("Creatures"));
 				if (CollapsingHeader(T("Creature switches"))) {
@@ -200,11 +200,34 @@ namespace Plugin
 						PushID(group.c_str());
 						if (TreeNode(group.c_str())) {
 							for (const auto& creature : creatures) {
+								PushID(creature.c_str());
 								bool v = Anima::CreatureOn(s, creature);
 								if (Switch(creature.c_str(), v, T("Ticked: this creature and its spells are lit."))) {
 									UpdateSettings([&](Anima::Settings& a_s) { Anima::SetCreatureOn(a_s, creature, v); });
 									Changed();
 								}
+								SameLine();
+								const int current = Anima::CreatureBrightness(s, creature);
+								int       pct = current;
+								SetNextItemWidth(160.0f);
+								if (SliderInt(T("Brightness"), &pct, Anima::kCreatureBrightnessMin, Anima::kCreatureBrightnessMax, "%d%%")) {
+									pct = Anima::SnapPercent(pct, Anima::kCreatureBrightnessMin, Anima::kCreatureBrightnessMax);
+									if (pct != current) {
+										UpdateSettings([&](Anima::Settings& a_s) { Anima::SetCreatureBrightness(a_s, creature, pct); });
+										AppliedLive();
+									}
+								}
+								if (IsItemDeactivatedAfterEdit()) {
+									Changed();
+								}
+								MenuStyle::Tip(T("How bright this creature's own light is, as a share of Brightness (100% by default)."));
+								SameLine();
+								bool kept = Anima::AlwaysLit(s, creature);
+								if (Switch(T("Always lit"), kept, T("Keeps this creature lit all the time, even with Dark until noticed on or while it sleeps (off by default)."))) {
+									UpdateSettings([&](Anima::Settings& a_s) { Anima::SetAlwaysLit(a_s, creature, kept); });
+									Changed();
+								}
+								PopID();
 							}
 							TreePop();
 						}

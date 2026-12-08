@@ -20,6 +20,7 @@
 #include <functional>
 #include <istream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -744,7 +745,73 @@ namespace Anima
 		std::array<int, kPickCount>   picks{};  // each patch's choice in the menu, 0 = off (the default)
 		// the creatures switched off one by one in the menu (by their creature name); shared, so copying the settings stays cheap
 		std::shared_ptr<const std::set<std::string, std::less<>>> creaturesOff;
+		// each creature's own brightness in percent of Brightness (a creature with none is at 100), and the creatures kept lit all the time
+		std::shared_ptr<const std::map<std::string, int, std::less<>>> creatureBrightness;
+		std::shared_ptr<const std::set<std::string, std::less<>>>      alwaysLit;
 	};
+
+	inline constexpr int kCreatureBrightnessMin = 10, kCreatureBrightnessMax = 300;
+
+	// one creature's own brightness in percent: 100 unless the menu set one
+	[[nodiscard]] inline int CreatureBrightness(const Settings& a_s, std::string_view a_creature)
+	{
+		if (!a_s.creatureBrightness) {
+			return 100;
+		}
+		const auto it = a_s.creatureBrightness->find(a_creature);
+		return it == a_s.creatureBrightness->end() ? 100 : it->second;
+	}
+
+	// sets one creature's brightness, snapped to the menu's steps; 100 is no entry. A new map each time, as SetCreatureOn's list
+	inline void SetCreatureBrightness(Settings& a_s, std::string_view a_creature, int a_percent)
+	{
+		const int v = SnapPercent(a_percent, kCreatureBrightnessMin, kCreatureBrightnessMax);
+		if (a_creature.empty() || CreatureBrightness(a_s, a_creature) == v) {
+			return;
+		}
+		auto next = a_s.creatureBrightness ? std::make_shared<std::map<std::string, int, std::less<>>>(*a_s.creatureBrightness) :
+		                                     std::make_shared<std::map<std::string, int, std::less<>>>();
+		if (v == 100) {
+			next->erase(next->find(a_creature));
+		} else {
+			next->insert_or_assign(std::string(a_creature), v);
+		}
+		a_s.creatureBrightness = next->empty() ? nullptr : std::move(next);
+	}
+
+	// a creature kept lit all the time: never held dark by Dark until noticed, nor while it sleeps
+	[[nodiscard]] inline bool AlwaysLit(const Settings& a_s, std::string_view a_creature)
+	{
+		return a_s.alwaysLit && a_s.alwaysLit->contains(a_creature);
+	}
+
+	inline void SetAlwaysLit(Settings& a_s, std::string_view a_creature, bool a_on)
+	{
+		if (a_creature.empty() || AlwaysLit(a_s, a_creature) == a_on) {
+			return;
+		}
+		auto next = a_s.alwaysLit ? std::make_shared<std::set<std::string, std::less<>>>(*a_s.alwaysLit) :
+		                            std::make_shared<std::set<std::string, std::less<>>>();
+		if (a_on) {
+			next->emplace(a_creature);
+		} else {
+			next->erase(next->find(a_creature));
+		}
+		a_s.alwaysLit = next->empty() ? nullptr : std::move(next);
+	}
+
+	// the share of Brightness a row's light takes: a creature's own light follows that creature's brightness; spells and bursts, shared
+	// between casters, follow Brightness alone
+	[[nodiscard]] inline float CreatureShare(const Row& a_row, const Settings& a_s)
+	{
+		return OnThePicker(a_row.kind) && !a_row.creature.empty() ? static_cast<float>(CreatureBrightness(a_s, a_row.creature)) / 100.0f : 1.0f;
+	}
+
+	// is any of these creatures kept lit all the time
+	[[nodiscard]] inline bool AnyAlwaysLit(const std::vector<std::string_view>& a_creatures, const Settings& a_s)
+	{
+		return std::ranges::any_of(a_creatures, [&](std::string_view a_c) { return AlwaysLit(a_s, a_c); });
+	}
 
 	// a creature's own menu switch: on unless the menu switched it off
 	[[nodiscard]] inline bool CreatureOn(const Settings& a_s, std::string_view a_creature)
@@ -837,6 +904,21 @@ namespace Anima
 				SetCreatureOn(a_s, a_value, false);
 				return !a_value.empty();
 			}
+			// CreatureBrightness=<creature>|<percent>: split at the last bar, so a creature's name is read whole
+			if (SameText(a_key, "CreatureBrightness")) {
+				const auto bar = a_value.rfind('|');
+				if (bar == std::string_view::npos) {
+					return false;
+				}
+				const auto creature = Trim(a_value.substr(0, bar));
+				const int  pct = ReadInt(a_value.substr(bar + 1), CreatureBrightness(a_s, creature), kCreatureBrightnessMin, kCreatureBrightnessMax);
+				SetCreatureBrightness(a_s, creature, pct);
+				return !creature.empty();
+			}
+			if (SameText(a_key, "CreatureAlwaysLit")) {
+				SetAlwaysLit(a_s, a_value, true);
+				return !a_value.empty();
+			}
 			return false;
 		}
 	}
@@ -886,6 +968,17 @@ namespace Anima
 		if (a_s.creaturesOff) {
 			for (const auto& creature : *a_s.creaturesOff) {
 				a_out << "CreatureOff=" << creature << '\n';
+			}
+		}
+		// a creature at 100% or not kept lit writes no line, so an older file reads unchanged
+		if (a_s.creatureBrightness) {
+			for (const auto& [creature, pct] : *a_s.creatureBrightness) {
+				a_out << "CreatureBrightness=" << creature << '|' << pct << '\n';
+			}
+		}
+		if (a_s.alwaysLit) {
+			for (const auto& creature : *a_s.alwaysLit) {
+				a_out << "CreatureAlwaysLit=" << creature << '\n';
 			}
 		}
 	}

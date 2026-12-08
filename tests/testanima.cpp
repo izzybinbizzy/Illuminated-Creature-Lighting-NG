@@ -376,6 +376,39 @@ namespace
 		Anima::Settings    gr;
 		Anima::ReadSettings(gIn, gr);
 		CHECK(gr.noGlowUndead);
+
+		// each creature's brightness (his 1149): 100 with no entry, snapped and kept in range, through the file and back; 100 again
+		// leaves no entry, and a map already handed out never changes under its reader
+		Anima::Settings b;
+		CHECK(Anima::CreatureBrightness(b, "Wispmother") == 100 && !b.creatureBrightness);
+		Anima::SetCreatureBrightness(b, "Wispmother", 252);
+		Anima::SetCreatureBrightness(b, "Draugr", 1);
+		Anima::SetCreatureBrightness(b, "Spriggan", 9999);
+		CHECK(Anima::CreatureBrightness(b, "Wispmother") == 250 && Anima::CreatureBrightness(b, "Draugr") == Anima::kCreatureBrightnessMin);
+		CHECK(Anima::CreatureBrightness(b, "Spriggan") == Anima::kCreatureBrightnessMax && Anima::CreatureBrightness(b, "Wisp") == 100);
+		// the always-lit switch: off for all by default, through the file and back, and a creature's name with a bar in it read whole
+		CHECK(!Anima::AlwaysLit(b, "Wispmother") && !b.alwaysLit);
+		Anima::SetAlwaysLit(b, "Wispmother", true);
+		Anima::SetCreatureBrightness(b, "Odd | Name", 40);
+		std::ostringstream bOut;
+		Anima::WriteSettings(b, bOut);
+		std::istringstream bIn(bOut.str());
+		Anima::Settings    br;
+		Anima::ReadSettings(bIn, br);
+		CHECK(Anima::CreatureBrightness(br, "Wispmother") == 250 && Anima::CreatureBrightness(br, "Draugr") == Anima::kCreatureBrightnessMin);
+		CHECK(Anima::CreatureBrightness(br, "Odd | Name") == 40 && Anima::CreatureBrightness(br, "Wisp") == 100);
+		CHECK(Anima::AlwaysLit(br, "Wispmother") && !Anima::AlwaysLit(br, "Draugr"));
+		CHECK(Anima::AnyAlwaysLit({ "Draugr", "Wispmother" }, br) && !Anima::AnyAlwaysLit({ "Draugr" }, br) && !Anima::AnyAlwaysLit({}, br));
+		const auto heldBright = b.creatureBrightness;
+		for (const auto* name : { "Wispmother", "Draugr", "Spriggan", "Odd | Name" }) {
+			Anima::SetCreatureBrightness(b, name, 100);
+		}
+		Anima::SetAlwaysLit(b, "Wispmother", false);
+		CHECK(!b.creatureBrightness && !b.alwaysLit && heldBright && heldBright->size() == 4);
+		// a line with no bar or no name sets nothing; a percent that is no number keeps the old one
+		std::istringstream bOdd("CreatureBrightness=Draugr\nCreatureBrightness=|50\nCreatureBrightness=Wisp|abc\nCreatureAlwaysLit=\n");
+		Anima::Settings    bo;
+		CHECK(Anima::ReadSettings(bOdd, bo) == 1 && !bo.creatureBrightness && !bo.alwaysLit);
 	}
 
 	void Showing()
@@ -407,6 +440,12 @@ namespace
 		Anima::Settings off;
 		Anima::SetCreatureOn(off, "Draugr", false);
 		CHECK(nr.size() == 3 && !Anima::Shown(nr[0], off) && !Anima::Shown(nr[1], off) && Anima::Shown(nr[2], off));
+
+		// a creature's brightness (his 1149) reaches its own lights, eyes and glow, never a spell row of the same name
+		Anima::Settings dim;
+		Anima::SetCreatureBrightness(dim, "Draugr", 50);
+		CHECK(nr.size() == 3 && Anima::CreatureShare(nr[0], dim) == 0.5f && Anima::CreatureShare(nr[1], dim) == 0.5f);
+		CHECK(nr.size() == 3 && Anima::CreatureShare(nr[2], dim) == 1.0f && Anima::CreatureShare(nr[0], Anima::Settings{}) == 1.0f);
 
 		// his "Spells too": a caster is switched off by the switch its body's first row names, one identity per caster; a second row under
 		// another name (an eyes row named apart) neither keeps it lit nor switches it off; a body with no switch never is

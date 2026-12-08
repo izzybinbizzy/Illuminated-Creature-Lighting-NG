@@ -75,6 +75,7 @@ namespace Plugin
 
 	float RowStrength(const Anima::Row& a_row, const Anima::Settings& a_s)
 	{
-		return a_row.strength * static_cast<float>(a_s.brightness) / 100.0f * Anima::TheirVanillaShare(a_row, LightingFound() == Lighting::kVanilla);
+		return a_row.strength * static_cast<float>(a_s.brightness) / 100.0f * Anima::CreatureShare(a_row, a_s) *
+		       Anima::TheirVanillaShare(a_row, LightingFound() == Lighting::kVanilla);
 	}
 }

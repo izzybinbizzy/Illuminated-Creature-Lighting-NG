@@ -526,15 +526,42 @@ namespace Plugin
 			return undead && lying && !gWoken.contains(a_actor->GetFormID()) && a_actor->HasKeyword(undead);
 		}
 
+		// is a creature with these rows kept lit all the time in the menu (by the creature names its rows carry)
+		[[nodiscard]] bool KeptLit(const std::vector<std::size_t>& a_rows, const Anima::Settings& a_s)
+		{
+			if (!a_s.alwaysLit) {
+				return false;
+			}
+			std::vector<std::string_view> names;
+			for (const auto i : a_rows) {
+				if (i < Rows().size()) {
+					names.emplace_back(Rows()[i].creature);
+				}
+			}
+			return Anima::AnyAlwaysLit(names, a_s);
+		}
+
+		[[nodiscard]] bool KeptLit(const Lit& a_lit, const Anima::Settings& a_s)
+		{
+			if (!a_s.alwaysLit) {
+				return false;
+			}
+			std::vector<std::size_t> rows;
+			for (const auto& one : a_lit.lights) {
+				rows.push_back(one.row);
+			}
+			return KeptLit(rows, a_s);
+		}
+
 		// the rows of this creature to light now: those the settings show, on remains only those that keep an ember, none on an undead
-		// asleep in its furniture, and none where its switch has given it back to another mod
+		// asleep in its furniture unless the menu keeps it lit, and none where its switch has given it back to another mod
 		[[nodiscard]] std::vector<std::size_t> WantedRows(RE::Actor* a_actor, const Anima::Settings& a_s)
 		{
-			if (!a_actor->IsDead() && AsleepUndead(a_actor)) {
+			const bool dead = a_actor->IsDead();
+			if (!dead && AsleepUndead(a_actor) && !KeptLit(RowsOf(a_actor), a_s)) {
 				return {};
 			}
-			auto       rows = RowsOf(a_actor);
-			const bool dead = a_actor->IsDead();
+			auto rows = RowsOf(a_actor);
 			std::erase_if(rows, [&](std::size_t a_i) {
 				return !RowShows(a_i, a_s) || (dead && !Rows()[a_i].ember);
 			});
@@ -652,7 +679,7 @@ namespace Plugin
 			auto& placed = gLit.emplace(id, std::move(lit)).first->second;
 			// dark until noticed: its lights start at the share its fight gives now - dark when calm, part way while it searches (a creature
 			// already searching when a save loads included: the game's own value, not the last event)
-			if (a_s.noticed && !placed.dying && !OnHerSide(a_actor)) {
+			if (a_s.noticed && !placed.dying && !OnHerSide(a_actor) && !KeptLit(placed, a_s)) {
 				if (const float share = Anima::NoticeShare(CombatStateOf(a_actor)); share < 1.0f) {
 					ApplyNotice(placed, share, a_s, true);
 				}
@@ -1205,8 +1232,9 @@ namespace Plugin
 			if (s.noticed) {
 				for (const auto& [id, state] : notice) {
 					if (const auto it = gLit.find(id); it != gLit.end()) {
-						// one that has come over to her side since it was lit is eased back to full, never left at its last share
-						const bool hers = OnHerSide(RE::TESForm::LookupByID<RE::Actor>(id));
+						// one that has come over to her side since it was lit, or that the menu keeps lit, is eased back to full, never left
+						// at its last share
+						const bool hers = OnHerSide(RE::TESForm::LookupByID<RE::Actor>(id)) || KeptLit(it->second, s);
 						ApplyNotice(it->second, hers ? 1.0f : Anima::NoticeShare(state), s, false);
 					}
 				}

@@ -2,9 +2,9 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE.txt and the notice at the top of main.cpp.
 //
-// The SKSE Menu Framework page - every setting this mod has (settings live in the SKSE menu only). One page: what was found,
-// the lights' switch, the kinds, the one switch for elements that should not glow, the lights of their own switch, Brightness, Reach, the three ways a
-// light moves, a switch, brightness and Always lit per creature, Other Mods' Lights - one switch per other creature lighting mod that is installed - and Advanced.
+// The SKSE Menu Framework page - every setting this mod has (settings live in the SKSE menu only). One page: what was found, the lights' switch,
+// the kinds, the one switch for elements that should not glow, the lights of their own switch, Brightness, Reach, the three ways a light moves,
+// a switch, brightness and Always lit per creature, Other Mods' Lights - one switch per other creature lighting mod that is installed - and Advanced.
 // A change is saved and applied on the game's main thread when it is let go.
 
 #ifndef WIN32_LEAN_AND_MEAN

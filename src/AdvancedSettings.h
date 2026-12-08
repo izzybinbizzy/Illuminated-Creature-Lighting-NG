@@ -60,6 +60,7 @@ namespace AdvancedSettings
 		bool                     complete{ false };  // every knob stood in the file and nothing else did
 		bool                     failed{ false };    // the file could not be read whole: it is never written over
 		std::vector<std::string> unread{};           // Load: the name of each file not read whole, so the menu can name it
+		bool                     damaged{ false };   // a file with bytes that are not UTF-8 (SettingsFile's kDamaged): values used, never written
 	};
 
 	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
@@ -196,8 +197,12 @@ namespace AdvancedSettings
 			return fail("could not be read to its end");
 		}
 		const auto judged = SettingsFile::Judge(std::move(bytes));
-		if (judged.Unreadable()) {
+		if (judged.Unreadable() && !judged.Damaged()) {
 			return fail("could not be read: " + std::string(judged.why));
+		}
+		if (judged.Damaged()) {
+			r.warnings.push_back("the file " + std::string(judged.why) + "; its values are read, and it is not written over this session");
+			r.damaged = true;
 		}
 		std::vector<bool> seen(a_knobs.size(), false);
 		std::string       section, shownSection;
@@ -329,7 +334,8 @@ namespace AdvancedSettings
 		const auto main = MainPath(a_folder, a_title);
 		const auto custom = CustomPath(a_folder, a_title);
 		Result     r{ Defaults(a_knobs), {}, 0, false };
-		// a file that is there but cannot be read whole is never written over and none of its values is used: only a missing file is made
+		// a file that is there but cannot be read whole is never written over and none of its values is used (a damaged one's values
+		// are, SettingsFile's kDamaged): only a missing file is made
 		const auto readFile = [&](const std::filesystem::path& a_path, Result& a_into) {
 			std::error_code look;
 			if (!std::filesystem::exists(a_path, look) && !look) {
@@ -360,21 +366,17 @@ namespace AdvancedSettings
 			}
 			a_into.values = std::move(got.values);
 			a_into.read += got.read;
+			a_into.damaged = a_into.damaged || got.damaged;
 		};
 		readFile(main, r);
-		if (!r.complete && !r.failed) {
+		// a damaged shipped file keeps its values and stays as it is: only a missing one, or a whole one that lacks a value, is written
+		if (!r.complete && !r.failed && !r.damaged) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
 			auto tmp = main;
 			tmp += ".tmp";
-			bool written = false;
-			{
-				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-				out << Text(a_title, a_knobs, r.values);
-				written = static_cast<bool>(out.flush());
-			}
-			if (!written) {
-				r.warnings.push_back(std::format("{} could not be written", main.string()));
+			if (const int cause = SettingsFile::WriteText(tmp, Text(a_title, a_knobs, r.values), false); cause != 0) {
+				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
 				std::filesystem::remove(tmp, ec);
 			} else if (std::filesystem::rename(tmp, main, ec); ec) {
 				r.warnings.push_back(std::format("{} could not be replaced ({})", main.string(), ec.message()));

@@ -1009,11 +1009,22 @@ namespace Plugin
 			gArtArmed = !gArtLit.empty() || !gNoted.artOn.empty();
 		}
 
-		// another mod's lights on a creature of ours come with no word of their own: Light Placer hangs them as the body's parts attach, a
-		// lit ability's light comes at the effect's first update. So a creature that just came, or wears something new, is looked at for a
-		// few frames and then left alone. Only a stored body is walked: a body still loading may be another thread's
-		constexpr int kLooksWaiting = 120;  // while its body is not stored yet, about two seconds
-		constexpr int kLooksStored = 12;    // once it is
+		// another mod's lights on a creature of ours come at three game calls: Light Placer hangs a body's lights inside the call that adds
+		// a part's addon nodes (PartAdded) and an art's in the effect's Init (ArtInit), and a lit ability's light is made by the Light
+		// effect's own call (NoteLightMade). Where those and the store call are hooked, a note is one look. Where one is missing (no store
+		// call on SE and 1.7.104, no call site at all on VR) a creature that just came, or wears something new, is looked at for a few
+		// frames and then left alone. Only a stored body is walked: a body still loading may be another thread's
+		constexpr int     kLooksWaiting = 120;  // while its body is not stored yet, about two seconds
+		constexpr int     kLooksStored = 12;    // once it is
+		std::atomic<bool> gPartsHooked{ false };
+		std::atomic<bool> gWatchAbility{ false };
+
+		// every light another mod can hang on a creature here is announced by a hooked call: one look per note is enough
+		[[nodiscard]] bool TheirsAnnounced()
+		{
+			const bool bodies = !gWatchTheirArt || (gPartsHooked.load(std::memory_order_relaxed) && gStoreHooked.load(std::memory_order_relaxed));
+			return bodies && (!gWatchAbility.load(std::memory_order_relaxed) || gLightSiteHooked.load(std::memory_order_relaxed));
+		}
 
 		struct Looking
 		{
@@ -1066,7 +1077,7 @@ namespace Plugin
 
 		void LookAt(RE::FormID a_id)
 		{
-			gLooking.insert_or_assign(a_id, Looking{});
+			gLooking.insert_or_assign(a_id, Looking{ .left = TheirsAnnounced() ? 1 : kLooksWaiting, .stored = 0 });
 		}
 
 		// every creature around her, after a load or a loading screen: those that came with it sent nothing of their own
@@ -1407,6 +1418,33 @@ namespace Plugin
 					});
 				}
 				return started;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// a creature of ours that another mod may have just lit, by its id alone (any thread): one look on the main thread
+		void NoteTheirs(RE::TESObjectREFR* a_ref)
+		{
+			auto* actor = a_ref->As<RE::Actor>();
+			if (actor && CouldLight(actor)) {
+				const auto id = actor->GetFormID();
+				Note([id]() { gNoted.art.push_back(id); });
+			}
+		}
+
+		// a worn part's addon nodes added: Light Placer hung that part's lights inside the call, at its entry, so they are there when it
+		// returns whichever plugin's hook went in first. The call returns nothing and no caller reads a result (the Signatures row 15704).
+		// Every character's every part passes here, on a loader thread for a queued load: with no other mod's file to answer, one read
+		template <std::size_t N>
+		struct PartAdded
+		{
+			static void thunk(RE::NiAVObject* a_cloned, RE::NiAVObject* a_node, std::int32_t a_slot, RE::TESObjectREFR* a_ref,
+				RE::BSTSmartPointer<RE::BipedAnim>& a_biped)
+			{
+				func(a_cloned, a_node, a_slot, a_ref, a_biped);
+				if (gWatchTheirArt && a_ref) {
+					Guarded("a body part added", [a_ref]() { NoteTheirs(a_ref); });
+				}
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -1782,6 +1820,80 @@ namespace Plugin
 		}
 	}
 
+	namespace
+	{
+		// the function that adds a worn part's addon nodes and its three callers, on the builds whose sites were read (the Signatures row
+		// 15704, SE 15527): judged before any id is looked up, since an id finds a function in any build but never an offset inside it
+		struct PartSitePlan
+		{
+			std::uint64_t                                           function{ 0 };
+			std::array<std::pair<std::uint64_t, std::ptrdiff_t>, 3> sites{};
+		};
+
+		[[nodiscard]] std::optional<PartSitePlan> PartSitesRead()
+		{
+			if (REL::Module::IsVR()) {
+				return std::nullopt;
+			}
+			const auto version = REL::Module::get().version();
+			if (version == REL::Version{ 1, 5, 97, 0 }) {
+				return PartSitePlan{ 15527, { { { 15501, 0xCBF }, { 15524, 0x193 }, { 15526, 0x1D7 } } } };
+			}
+			if (version == REL::Version{ 1, 6, 1170, 0 }) {
+				return PartSitePlan{ 15704, { { { 15678, 0xE11 }, { 15701, 0x193 }, { 15703, 0x1D7 } } } };
+			}
+			if (version == REL::Version{ 1, 7, 104, 0 }) {
+				return PartSitePlan{ 15704, { { { 15678, 0xE21 }, { 15701, 0x193 }, { 15703, 0x1D7 } } } };
+			}
+			return std::nullopt;
+		}
+
+		// all three or none: each must still be the game's own call onto that function (Light Placer hooks the function's entry, never a
+		// call site, so its hook leaves them as they are)
+		void InstallPartSites()
+		{
+			if (!gWatchTheirArt) {
+				return;
+			}
+			const auto plan = PartSitesRead();
+			if (!plan) {
+				SKSE::log::info("their lights: this game's part calls were not read; a creature that comes is looked at for a few frames");
+				return;
+			}
+			auto&                         trampoline = SKSE::GetTrampoline();
+			const auto                    function = REL::Relocation<std::uintptr_t>{ REL::ID(plan->function) }.address();
+			std::array<std::uintptr_t, 3> at{};
+			bool                          found = trampoline.free_size() >= kPartSiteBytes;
+			for (std::size_t i = 0; i < at.size(); ++i) {
+				at[i] = REL::Relocation<std::uintptr_t>{ REL::ID(plan->sites[i].first) }.address() + plan->sites[i].second;
+				std::int32_t rel = 0;
+				const bool   call = LightKit::IsCallAt(at[i]);
+				if (call) {
+					std::memcpy(&rel, reinterpret_cast<const void*>(at[i] + 1), sizeof(rel));
+				}
+				found = found && call && at[i] + 5 + static_cast<std::intptr_t>(rel) == function;
+			}
+			if (!found) {
+				SKSE::log::warn(
+					"their lights: a part call was not found as read (another plugin changed it) or the trampoline is full; a creature that "
+					"comes is looked at for a few frames");
+				return;
+			}
+			PartAdded<0>::func = trampoline.write_call<5>(at[0], PartAdded<0>::thunk);
+			PartAdded<1>::func = trampoline.write_call<5>(at[1], PartAdded<1>::thunk);
+			PartAdded<2>::func = trampoline.write_call<5>(at[2], PartAdded<2>::thunk);
+			gPartsHooked = true;
+			SKSE::log::info("their lights: another mod's lights on a body are noted as each part is added (three calls)");
+		}
+	}
+
+	void NoteLightMade(RE::TESObjectREFR* a_ref) noexcept
+	{
+		if (gWatchAbility.load(std::memory_order_relaxed) && a_ref) {
+			Guarded("a light made on a creature", [a_ref]() { NoteTheirs(a_ref); });
+		}
+	}
+
 	void InstallLights()
 	{
 		static Events events;
@@ -1804,6 +1916,8 @@ namespace Plugin
 		InstallStoreSite();
 		// after Light Placer's own hook of this slot (its hooks go in at plugin load, ours at data load), so its lights are there; none with no file to answer
 		gWatchTheirArt = OthersLightBodies();
+		gWatchAbility = AnyAbilityLights();
+		InstallPartSites();
 		REL::Relocation<std::uintptr_t> art{ RE::ModelReferenceEffect::VTABLE[0] };
 		if (gWatchTheirArt || AnyArtRows()) {
 			ArtInit::func = art.write_vfunc(0x36, ArtInit::thunk);

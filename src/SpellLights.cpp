@@ -236,6 +236,9 @@ namespace Plugin
 				if (made && gAnyCreatureOff) {
 					Guarded("a switched-off creature's spell light", [&]() { CullMade(made, a_light, a_ref); });
 				}
+				if (made) {
+					NoteLightMade(a_ref);
+				}
 				return made;
 			}
 			static inline REL::Relocation<MakeLightFn> func;
@@ -285,6 +288,8 @@ namespace Plugin
 			};
 			using Site = REL::Relocation<std::uintptr_t>;
 			wrap(Site{ RELOCATION_ID(33603, 34381), REL::VariantOffset(0xAC, 0xE2, 0xAC) }.address(), LightSite<0>::func, LightSite<0>::thunk, "a casting light's call");
+			// a Light effect makes its light at this call (the Signatures row 34381): a lit ability's light is noted from it
+			gLightSiteHooked = hooked == 1;
 			wrap(Site{ RELOCATION_ID(33391, 34151), REL::VariantOffset(0x86, 0xCD, 0x86) }.address(), LightSite<1>::func, LightSite<1>::thunk, "a casting light's second call");
 			wrap(Site{ RELOCATION_ID(42965, 44222), REL::VariantOffset(0x58, 0x36D, 0x58) }.address(), LightSite<2>::func, LightSite<2>::thunk, "a projectile light's call");
 			if (REL::Module::IsAE()) {

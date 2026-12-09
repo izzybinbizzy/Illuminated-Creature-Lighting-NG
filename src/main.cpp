@@ -117,10 +117,11 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// the trampoline holds the six spell-light call sites (SpellLights.cpp; the casting art's is AE only), a splash's copy call and the
-	// store call (CreatureLights.cpp; the store is AE only) and the shared Floor Light Fix's (AE 2 x 14, 1.5.97 its drain call alone);
-	// none on VR, where none is installed - each game asks for what it writes
+	// store call (CreatureLights.cpp; the store is AE only), the three part calls and the shared Floor Light Fix's (AE 2 x 14, 1.5.97
+	// its drain call alone); none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
 	using Plugin::kImpactSiteBytes;
+	using Plugin::kPartSiteBytes;
 	using Plugin::kSpellSiteBytes;
 	using Plugin::kStoreSiteBytes;
 	constexpr std::size_t kAeOnlySpellSiteBytes = 14;
@@ -128,8 +129,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	const bool            ae = REL::Module::IsAE();
 	info.trampoline = !vr;
 	info.trampolineSize = vr ? 0 :
-	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + FloorLightFix::kTrampolineBytes :
-	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + FloorLightFix::kTrampolineBytesSE;
+	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
+	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {

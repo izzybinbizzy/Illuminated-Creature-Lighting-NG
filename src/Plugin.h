@@ -90,6 +90,7 @@ namespace Plugin
 	[[nodiscard]] bool OthersLightBodies();  // any thread once data load is done: another mod's Light Placer file names a body or art model
 	// any thread once data load is done: does this magic effect belong to an ability that carries a light
 	[[nodiscard]] bool IsAbilityLight(RE::FormID a_effect);
+	[[nodiscard]] bool AnyAbilityLights();
 	void               NoteWornLight(RE::Actor* a_actor, RE::FormID a_effect);  // main thread: the game's apply event said such an effect reached it
 	void               ReadWornLights(RE::Actor* a_actor);                      // main thread: what it wears now, read when it loads
 	void               ForgetWornLights();                                      // a game loads, or a new one starts: the marks are the old game's
@@ -134,6 +135,12 @@ namespace Plugin
 	// set once at data load when that call is hooked: a queued load's body is then noted at its store, on any thread, and the two
 	// Load3D hooks note no queued load
 	inline std::atomic<bool> gStoreHooked{ false };
+	// the three calls that add a worn part's addon nodes (CreatureLights.cpp InstallPartSites), 5-byte calls
+	inline constexpr std::size_t kPartSiteBytes = 3 * 14;
+	// set once at data load when a Light effect's light call is wrapped (SpellLights.cpp): a lit ability's light is then noted as it is made
+	inline std::atomic<bool> gLightSiteHooked{ false };
+	// any thread: the game's light call made a light for this reference - a lit ability's on a creature is another mod's (one read when none is)
+	void NoteLightMade(RE::TESObjectREFR* a_ref) noexcept;
 	// between a save's pre-load and its post-load (SaveLoading): a note that would hold a game object past the old world is not taken
 	inline std::atomic<bool> gSaveLoading{ false };
 	// any thread: a row names this reference's base and the object route is armed (two reads; the store hook's first test)

@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 39;
+	inline constexpr int kCount = 41;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -156,6 +156,9 @@ namespace AdvancedSettingsChecks
 		ADVANCED_CHECK(!wide.failed && wide.complete && wide.values[0] == 3.0f && wide.values[1] == 0.5f && wide.values[2] == 2.0f);
 		const auto zero = ReadText(std::string("[Lights]\nCount=3\nSwing\0=1\n", 26));
 		ADVANCED_CHECK(zero.failed && !zero.complete && zero.values == defaults && zero.warnings.size() == 1);
+		// a UTF-8 file with a stray byte that is not UTF-8 (a Windows quote in a note): damaged, its values read, named once, never failed
+		const auto quote = ReadText("\xEF\xBB\xBF; a \x93note\x94\n[Lights]\nCount=3\nSwing=0.5\n[Fade]\nSeconds=2\n");
+		ADVANCED_CHECK(quote.damaged && !quote.failed && quote.values[0] == 3.0f && quote.values[2] == 2.0f && quote.warnings.size() == 1);
 		std::string nonsense = "[Lights]\n";
 		for (int i = 0; i < 100; ++i) {
 			nonsense += "Nope" + std::to_string(i) + "=1\n";
@@ -223,6 +226,11 @@ namespace AdvancedSettingsChecks
 		Detail::Put(main, wideText);
 		const auto wideFile = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && !wideFile.failed && wideFile.values[0] == 3.0f && wideFile.values[1] == 0.5f && Detail::FileText(main) == wideText);
+		// a damaged shipped file that lacks a value: its values used, and it is left as it is, never written again
+		const std::string quoteText = "\xEF\xBB\xBF; a \x93note\x94\n[Lights]\nCount=5\n";
+		Detail::Put(main, quoteText);
+		const auto quoteFile = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
+		ADVANCED_CHECK(!wrote && quoteFile.damaged && !quoteFile.failed && quoteFile.values[0] == 5.0f && Detail::FileText(main) == quoteText);
 		// a Custom file that cannot be read: named, its values stay out, the shipped file's stand
 		Detail::Put(main, AdvancedSettings::Text("A Mod", kSample, values));
 		std::filesystem::remove(custom, ec);

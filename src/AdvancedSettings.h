@@ -201,7 +201,7 @@ namespace AdvancedSettings
 			return fail("could not be read: " + std::string(judged.why));
 		}
 		if (judged.Damaged()) {
-			r.warnings.push_back("the file " + std::string(judged.why) + "; its values are read, and it is not written over this session");
+			r.warnings.push_back(std::string(judged.why) + "; its values are read, and it is not written over this session");
 			r.damaged = true;
 		}
 		std::vector<bool> seen(a_knobs.size(), false);

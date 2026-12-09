@@ -18,11 +18,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -42,7 +45,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 285 + 9 + EnbShaderLightsChecks::kCount + FloorLightChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
+	constexpr int kFloor = 285 + 9 + 12 + EnbShaderLightsChecks::kCount + FloorLightChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
 	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	[[nodiscard]] bool Near(float a, float b, float a_eps = 0.001f) { return std::fabs(a - b) <= a_eps; }
@@ -881,6 +884,33 @@ namespace
 			  Near(inSurge.back().value, 1.5f * Anima::kSearchShare, 0.5f));
 	}
 
+	// the shared light numbers every light of this mod is dressed with (LightMath.h)
+	void LightNumbers()
+	{
+		using namespace LightKit;
+		// an inverse-square light's cutoff and the reach it gives back, clamped where Community Shaders reads a cutoff
+		CHECK(Near(CutoffFor(1.0f, 100.0f), kK / (10000.0f + kLightSize * kLightSize)));
+		CHECK(Near(IslReach(1.0f, CutoffFor(1.0f, 200.0f)), 200.0f, 0.01f));
+		CHECK(CutoffFor(0.0001f, 5000.0f) == Isl::kLowestCutoff && CutoffFor(100.0f, 1.0f) == Isl::kHighestCutoff);
+		CHECK(CutoffFor(1.0f, 0.0f) == Isl::kHighestCutoff && IslReach(0.0f, 0.5f) == 0.0f && IslReach(1.0f, 0.0f) == 0.0f);
+		// the same light on ENB and Vanilla: reach 133 drawn at radius 178 with fade 1.14, never under the radius it states
+		CHECK(Near(PlainAt(2.0f, 0.0f, 133.0f).fade, 2.28f) && Near(PlainAt(2.0f, 0.0f, 133.0f).radius, 178.0f, 0.01f));
+		CHECK(Near(PlainAt(1.0f, 300.0f, 133.0f).radius, 300.0f));
+		// a record's size as Light Placer reads it: 50 or more is a field of view, so the house size
+		CHECK(LightPlacerSize(2.0f) == 2.0f && LightPlacerSize(0.0f) == 0.01f && LightPlacerSize(49.9f) == 49.9f);
+		CHECK(LightPlacerSize(50.0f) == kLightSize && LightPlacerSize(90.0f) == kLightSize);
+		// a fade controller's value: step, linear, cubic; held at its ends; no keys give 0
+		const std::vector<std::pair<float, float>> keys{ { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 2.0f, 0.0f } };
+		CHECK(KeyAt(keys, 0, 0.5f) == 0.0f && Near(KeyAt(keys, 1, 0.5f), 0.5f) && Near(KeyAt(keys, 2, 0.25f), 0.15625f));
+		CHECK(KeyAt(keys, 1, -1.0f) == 0.0f && KeyAt(keys, 1, 3.0f) == 0.0f && Near(KeyAt(keys, 1, 1.5f), 0.5f) && KeyAt({}, 1, 0.5f) == 0.0f);
+		// linear light to the screen's color, clamped to 0..1
+		CHECK(ToScreen(0.0f) == 0.0f && Near(ToScreen(0.5f), 0.7354f) && Near(ToScreen(2.0f), 1.0f) && ToScreen(-1.0f) == 0.0f);
+		// an art's color off its shader layers: grey, white and near-black layers count for nothing
+		const std::array<std::uint8_t, 3> orange{ 255, 128, 0 };
+		CHECK(ChromaMean({ { 0.5f, 0.25f, 0.0f }, { 1.0f, 1.0f, 1.0f }, { 0.01f, 0.0f, 0.0f } }) == orange && !ChromaMean({ { 1.0f, 1.0f, 1.0f } }) &&
+			  !ChromaMean({}));
+	}
+
 	// the Advanced Settings file: the shared reader and writer, this mod's knobs, the file the download ships, and what each value moves
 	void Advanced()
 	{
@@ -982,6 +1012,7 @@ int main()
 	OverTime();
 	Keys();
 	Advanced();
+	LightNumbers();
 	EnbShaderLightsChecks::Run(Check);  // ENB Lights For Effect Shaders: its ini, its shader test, its models
 	Po3TweaksChecks::Run(Check);        // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
 	FloorLightChecks::Run(Check);

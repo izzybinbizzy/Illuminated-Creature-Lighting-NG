@@ -114,7 +114,7 @@ namespace Plugin
 			const MenuStyle::Page page;
 			// the settings file held unread: a change works this session and is not saved, and the player is told so here as in the log
 			if (SettingsDamaged()) {
-				MenuStyle::Warning(T("A settings file of this mod has a few letters that are not UTF-8 text (the log names it). Its values are used, but changes made here work only for this session and are not saved, and the file is left as it was. Saving the file again as UTF-8 clears this."));
+				MenuStyle::Warning(T("A settings file of this mod has a few letters that are not UTF-8 text (the log names it). Its readable values are used and a damaged value falls back to its default. Changes made here work only for this session and are not saved, and the file is left as it was. Fix those letters, save the file as UTF-8 and restart the game to save changes again."));
 			} else if (SettingsUnread()) {
 				MenuStyle::Warning(T("A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, and the file is left as it was."));
 			}

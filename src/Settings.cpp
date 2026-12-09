@@ -15,11 +15,12 @@ namespace Plugin
 		constexpr const char* kPath = "Data/SKSE/Plugins/IlluminatedCreatureLightingNG/Settings.ini";
 
 		std::mutex       gLock;
-		Anima::Settings  gS;                        // under gLock
-		std::atomic_bool gUnread{ false };          // the file is there and was not read whole: never written over this session
-		std::atomic_bool gDamaged{ false };         // held unread only for a few letters that are not UTF-8: its values are used
-		std::atomic_bool gAdvancedUnread{ false };  // set once, after gUnreadFiles: an Advanced Settings file was not read whole
-		std::string      gUnreadFiles;              // the files not read whole, by name, written once before gAdvancedUnread
+		Anima::Settings  gS;                         // under gLock
+		std::atomic_bool gUnread{ false };           // the file is there and was not read whole: never written over this session
+		std::atomic_bool gDamaged{ false };          // held unread only for a few letters that are not UTF-8: its values are used
+		std::atomic_bool gAdvancedUnread{ false };   // set once, after gUnreadFiles: an Advanced Settings file was not read whole
+		std::atomic_bool gAdvancedDamaged{ false };  // set once: an Advanced Settings file was read with a few letters that are not UTF-8
+		std::string      gUnreadFiles;               // the files not read whole, by name, written once before gAdvancedUnread
 
 		// clamped in the menu's steps of 5, whoever set it - the menu or the file; under gLock
 		void Clamp(Anima::Settings& a_s)
@@ -81,6 +82,9 @@ namespace Plugin
 			}
 			gAdvancedUnread.store(true, std::memory_order_release);
 		}
+		if (r.damaged) {
+			gAdvancedDamaged.store(true, std::memory_order_release);
+		}
 		Anima::gTuning = Anima::TuningOf(r.values);
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, Anima::kAdvancedKnobs.size(), folder.string(),
 			wrote ? "; the file was missing a value and was written whole" : "");
@@ -92,6 +96,7 @@ namespace Plugin
 	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
 	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
+	bool        AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 
 	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SaveSettings()

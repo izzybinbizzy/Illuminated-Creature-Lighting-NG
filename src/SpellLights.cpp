@@ -291,9 +291,16 @@ namespace Plugin
 				++hooked;
 			};
 			using Site = REL::Relocation<std::uintptr_t>;
-			wrap(Site{ RELOCATION_ID(33603, 34381), REL::VariantOffset(0xAC, 0xE2, 0xAC) }.address(), LightSite<0>::func, LightSite<0>::thunk, "a casting light's call");
-			// a Light effect makes its light at this call (the Signatures row 34381): a lit ability's light is noted from it
-			gLightSiteHooked = hooked == 1;
+			// a Light effect makes its light at this call (the Signatures row 34381; its twin 34379 is reached by nothing - its row): a lit
+			// ability's light is noted from it, so the one look a note gives (TheirsAnnounced) is trusted only on a build whose site was read
+			// - another build keeps the frame-by-frame look, as the store and part sites do
+			const auto version = REL::Module::get().version();
+			const bool read = version == REL::Version{ 1, 5, 97, 0 } || version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 7, 104, 0 };
+			wrap(Site{ RELOCATION_ID(33603, 34381), REL::VariantOffset(0xAC, 0xE2, 0xAC) }.address(), LightSite<0>::func, LightSite<0>::thunk, "a Light effect's light call");
+			gLightSiteHooked = read && hooked == 1;
+			if (!read) {
+				SKSE::log::info("creature switches: game version {} - its Light effect call was not read, so a lit ability is looked at frame by frame", version.string());
+			}
 			wrap(Site{ RELOCATION_ID(33391, 34151), REL::VariantOffset(0x86, 0xCD, 0x86) }.address(), LightSite<1>::func, LightSite<1>::thunk, "a casting light's second call");
 			wrap(Site{ RELOCATION_ID(42965, 44222), REL::VariantOffset(0x58, 0x36D, 0x58) }.address(), LightSite<2>::func, LightSite<2>::thunk, "a projectile light's call");
 			if (REL::Module::IsAE()) {

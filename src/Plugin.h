@@ -49,7 +49,8 @@ namespace Plugin
 	void                          LoadAdvanced();                 // the Advanced Settings file, once at game start, before any light (Anima::gTuning)
 	bool                          SaveSettings();                 // any thread; false when the file could not be written (logged)
 	[[nodiscard]] bool            SettingsUnread() noexcept;      // the file is there and was not read whole: nothing saved this session
-	void                          MarkSettingsUnread() noexcept;  // its read failed part way (a throw): nothing saved over it this session
+	bool                          MarkSettingsUnread() noexcept;  // its read failed (a throw): true = its values were not taken (defaults; a file there is not saved over)
+	void                          MarkAdvancedUnread() noexcept;  // the Advanced Settings read failed (a throw): the menu names them unread
 	[[nodiscard]] bool            SettingsDamaged() noexcept;     // held unread only for a few letters that are not UTF-8: its values are used
 	[[nodiscard]] std::string     AdvancedUnread();               // the Advanced Settings files not read whole, by name, or empty: their values are not used
 	[[nodiscard]] bool            AdvancedDamaged() noexcept;     // an Advanced Settings file read with a few letters that are not UTF-8: its readable values used

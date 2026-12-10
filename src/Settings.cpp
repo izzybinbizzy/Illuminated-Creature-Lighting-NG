@@ -21,6 +21,7 @@ namespace Plugin
 		std::atomic_bool gAdvancedUnread{ false };   // set once, after gUnreadFiles: an Advanced Settings file was not read whole
 		std::atomic_bool gAdvancedDamaged{ false };  // set once: an Advanced Settings file was read with a few letters that are not UTF-8
 		std::string      gUnreadFiles;               // the files not read whole, by name, written once before gAdvancedUnread
+		std::atomic_bool gSettingsTaken{ false };    // gS took the file's values (a failure after that leaves them read, not held)
 
 		// clamped in the menu's steps of 5, whoever set it - the menu or the file; under gLock
 		void Clamp(Anima::Settings& a_s)
@@ -49,6 +50,7 @@ namespace Plugin
 			gS = read;
 			Clamp(gS);
 		}
+		gSettingsTaken = true;
 		const auto  s = SettingsNow();
 		std::string kinds;
 		for (std::size_t i = 0; i < Anima::kKinds; ++i) {
@@ -85,15 +87,44 @@ namespace Plugin
 		if (r.damaged) {
 			gAdvancedDamaged.store(true, std::memory_order_release);
 		}
-		Anima::gTuning = Anima::TuningOf(r.values);
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, Anima::kAdvancedKnobs.size(), folder.string(),
 			wrote ? "; the file was missing a value and was written whole" : "");
 		SKSE::log::info("advanced settings: {}", AdvancedSettings::Changed(Anima::kAdvancedKnobs, r.values));
+		// last, so a failure anywhere before leaves every value at its default (main.cpp's message says so)
+		Anima::gTuning = Anima::TuningOf(r.values);
 	}
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
 
-	void MarkSettingsUnread() noexcept { gUnread.store(true, std::memory_order_relaxed); }
+	bool MarkSettingsUnread() noexcept
+	{
+		if (gSettingsTaken.load(std::memory_order_relaxed)) {
+			return false;  // the file was read whole; only its summary lines failed
+		}
+		// a file that is not there holds nothing to keep (a first start): saving stays open. One that cannot even be looked at counts as there
+		bool there = true;
+		try {
+			std::error_code ec;
+			there = std::filesystem::exists(kPath, ec) || ec;
+		} catch (...) {
+		}
+		if (there) {
+			gUnread.store(true, std::memory_order_relaxed);
+		}
+		return true;
+	}
+
+	void MarkAdvancedUnread() noexcept
+	{
+		if (gAdvancedUnread.load(std::memory_order_acquire)) {
+			return;
+		}
+		try {
+			gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + std::string(Anima::kAdvancedTitle) + " - Advanced Settings";
+		} catch (...) {
+		}
+		gAdvancedUnread.store(true, std::memory_order_release);
+	}
 
 	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 

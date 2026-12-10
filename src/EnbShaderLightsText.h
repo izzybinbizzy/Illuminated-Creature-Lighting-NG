@@ -48,8 +48,9 @@ namespace EnbShaderLightsText
 	// value keeps all of its text (CSimpleIni takes no note after it), and its leading number counts, whatever follows ("1 ; followers"
 	// and "1oops" read 1, "0 1" reads 0). 0 the player (its default: a missing file, section or key), 1 and followers, 2 everyone; a
 	// value with no leading number, or one past 32 bits, keeps the default (the plugin's own read throws there). A leading '-' wraps as
-	// std::stoul wraps it ("-1" is 4294967295), and a value past an int's range reads as the largest int: every use compares it with 1
-	// and 2, so each answers as the plugin's own unsigned reading does
+	// std::stoul wraps it ("-1" is 4294967295), and a value past an int's range reads as the largest int: the plugin's own test (its
+	// Hooks.cpp is_valid) switches on 0 the player and 1 teammates and lights everyone for any other value, and every use here compares
+	// with 1 and 2, so each answers as the plugin does
 	[[nodiscard]] inline int ValidActors(std::istream& a_ini)
 	{
 		std::optional<std::string> value;

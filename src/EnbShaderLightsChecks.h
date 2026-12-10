@@ -8,6 +8,7 @@
 
 #include "EnbShaderLightsText.h"
 
+#include <limits>
 #include <sstream>
 
 namespace EnbShaderLightsChecks
@@ -37,6 +38,12 @@ namespace EnbShaderLightsChecks
 		ENBL_CHECK(valid("[Settings]\nValid Actors = 1 ; followers\n") == 1 && valid("[Settings]\nValid Actors = 1oops\n") == 1 &&
 				   valid("[Settings]\nValid Actors = 2\nValid Actors = 0 1\n") == 0 && valid("[Settings]\nValid Actors = oops\n") == 0 &&
 				   valid("[Settings]\nValid Actors = +2\n") == 2 && valid("[Settings]\nValid Actors = 99999999999\n") == 0);
+		// std::stoul's wrap and range: "-1" and a value past an int's range read as the largest int (every use compares with 1 and 2);
+		// "-0" is 0
+		constexpr int most = (std::numeric_limits<int>::max)();
+		ENBL_CHECK(valid("[Settings]\nValid Actors = -1\n") == most && valid("[Settings]\nValid Actors = 4294967295\n") == most &&
+				   valid("[Settings]\nValid Actors = 2147483648\n") == most && valid("[Settings]\nValid Actors = -0\n") == 0 &&
+				   valid("[Settings]\nValid Actors = 2147483647\n") == most);
 		// a name with the space dropped is another key
 		ENBL_CHECK(valid("[Settings]\nValidActors = 2\n") == 0);
 		// its own shader test

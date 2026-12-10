@@ -15,6 +15,7 @@
 #include <charconv>
 #include <cstdint>
 #include <istream>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,7 +47,9 @@ namespace EnbShaderLightsText
 	// "Valid Actors" in [Settings] only, names in any case with the spaces round them dropped, the last copy of the key winning; a
 	// value keeps all of its text (CSimpleIni takes no note after it), and its leading number counts, whatever follows ("1 ; followers"
 	// and "1oops" read 1, "0 1" reads 0). 0 the player (its default: a missing file, section or key), 1 and followers, 2 everyone; a
-	// value with no leading number, or one past 32 bits, keeps the default (the plugin's own read throws there)
+	// value with no leading number, or one past 32 bits, keeps the default (the plugin's own read throws there). A leading '-' wraps as
+	// std::stoul wraps it ("-1" is 4294967295), and a value past an int's range reads as the largest int: every use compares it with 1
+	// and 2, so each answers as the plugin's own unsigned reading does
 	[[nodiscard]] inline int ValidActors(std::istream& a_ini)
 	{
 		std::optional<std::string> value;
@@ -75,12 +78,17 @@ namespace EnbShaderLightsText
 			return 0;
 		}
 		std::string_view digits = *value;
-		if (digits.starts_with('+')) {
+		const bool       negative = digits.starts_with('-');
+		if (negative || digits.starts_with('+')) {
 			digits.remove_prefix(1);
 		}
 		std::uint32_t v = 0;
 		const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), v);
-		return ec == std::errc{} && end != digits.data() ? static_cast<int>(v) : 0;
+		if (ec != std::errc{} || end == digits.data()) {
+			return 0;
+		}
+		v = negative ? 0u - v : v;
+		return v > static_cast<std::uint32_t>((std::numeric_limits<int>::max)()) ? (std::numeric_limits<int>::max)() : static_cast<int>(v);
 	}
 
 	// its own test for a shader it lights: the particle shader on, with persistent particles

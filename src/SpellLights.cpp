@@ -236,8 +236,12 @@ namespace Plugin
 				if (made && gAnyCreatureOff) {
 					Guarded("a switched-off creature's spell light", [&]() { CullMade(made, a_light, a_ref); });
 				}
-				if (made) {
-					NoteLightMade(a_ref);
+				// only site 0 is a Light effect's own call (the Signatures row 34381 +0xE2): the others make casting and projectile lights,
+				// which another mod's lights never are, so they note nothing
+				if constexpr (N == 0) {
+					if (made) {
+						NoteLightMade(a_ref);
+					}
 				}
 				return made;
 			}

@@ -93,6 +93,8 @@ namespace Plugin
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
 
+	void MarkSettingsUnread() noexcept { gUnread.store(true, std::memory_order_relaxed); }
+
 	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
 	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }

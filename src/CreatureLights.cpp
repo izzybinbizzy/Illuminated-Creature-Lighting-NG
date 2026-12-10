@@ -1285,7 +1285,7 @@ namespace Plugin
 				auto* node = func(a_this, a_background);
 				// a queued load's body is noted at its store, on any thread, where that call is hooked (StoreEvent): nothing here then.
 				// A load that is not queued is stored before the task runs, so its note carries only the id; a queued one where no store
-				// call is hooked (SE / VR) carries its body, and not while a save loads (the post-load look round takes it from its store)
+				// call is hooked (VR, a build not read) carries its body, and not while a save loads (the post-load look round takes it from its store)
 				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
 				const bool carry = a_background && !hooked;
 				if (node && !(a_background && hooked) && !(carry && gSaveLoading.load(std::memory_order_acquire)) && CouldLight(a_this)) {
@@ -1304,11 +1304,12 @@ namespace Plugin
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// every 3D a reference is given passes Store3D's (19730) call into its loaded event at +0x106 (19731), whichever of Store3D's ten
+		// every 3D a reference is given passes Store3D's (19730, 1.5.97 19303) call into its loaded event at +0x106 (19731 / 19304), whichever of Store3D's ten
 		// callers stored it - a placed creature's queued load passes neither task call (13005 +0x24, 13015 +0xBD). A creature is noted on
 		// any thread by its id alone after the game's call (Load3D's way for a load that is not queued), never off the main thread while a
-		// save loads; a row's object the same way. Each thread's count reads in devbench. 19731 reads no third or fourth register and
-		// Store3D uses no return (read in the exe). Every reference passes here, statics too, so the table reads that rule one out come
+		// save loads; a row's object the same way. Each thread's count reads in devbench. The event reads no third or fourth register and
+		// Store3D never reads its return: the next instruction is another call (read in all three exes). Every reference passes here,
+		// statics too, so the table reads that rule one out come
 		// first; the notes themselves are guarded
 		struct StoreEvent
 		{

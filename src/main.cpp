@@ -81,8 +81,15 @@ namespace
 	{
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
-			LoadSettings();  // before DevBench can change one and save the rest
-			LoadAdvanced();
+			// the settings files are read inside SKSE's message: nothing that throws on the way (a stream, no memory) may leave it
+			try {
+				LoadSettings();  // before DevBench can change one and save the rest
+				LoadAdvanced();
+			} catch (const std::exception& e) {
+				SKSE::log::critical("the settings could not be read: {} - what was read before it stays, the rest keeps its default this session", e.what());
+			} catch (...) {
+				SKSE::log::critical("the settings could not be read - what was read before it stays, the rest keeps its default this session");
+			}
 			OfferToDevBench();
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:

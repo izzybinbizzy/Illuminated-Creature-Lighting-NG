@@ -37,10 +37,15 @@ namespace Po3Tweaks
 			return fn;
 		}
 
-		[[nodiscard]] inline bool IniOn()
+		// read inside the data-loaded work: a path, stream or allocation failure reads as off (Judge then names what to check), never throws
+		[[nodiscard]] inline bool IniOn() noexcept
 		{
-			std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini");
-			return Po3TweaksText::LoadsEditorIDs(in);
+			try {
+				std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini");
+				return Po3TweaksText::LoadsEditorIDs(in);
+			} catch (...) {
+				return false;
+			}
 		}
 
 		// Native EditorID Fix's published API: a form named by its ID and type, the lookup's state (0 none, 1 its own table only, 2-3 native)
@@ -96,14 +101,25 @@ namespace Po3Tweaks
 
 	// at the data-loaded message, before anything reads a form by editor ID: judged once and logged; when Tweaks does not keep them,
 	// an error line naming what to install - never a box in the player's game (the page and READ ME name the requirement)
-	inline void Judge(std::string_view a_mod)
+	inline void Judge(std::string_view a_mod) noexcept
 	{
-		const auto state = StateNow();
-		if (Po3TweaksText::NamesKept(state)) {
-			SKSE::log::info("{}", Po3TweaksText::Describe(state));
-			return;
+		try {
+			const auto state = StateNow();
+			if (Po3TweaksText::NamesKept(state)) {
+				SKSE::log::info("{}", Po3TweaksText::Describe(state));
+				return;
+			}
+			SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
+		} catch (...) {
+			// the check itself failed: the log still names what to look at, never a silent pass
+			try {
+				SKSE::log::error(
+					"{}: whether editor IDs are kept could not be checked - check that powerofthree's Tweaks (po3_Tweaks.dll, Load EditorIDs "
+					"on in po3_Tweaks.ini) or Native EditorID Fix is installed",
+					a_mod);
+			} catch (...) {
+			}
 		}
-		SKSE::log::error("{} | {}", Po3TweaksText::Describe(state), Po3TweaksText::BoxText(a_mod, state));
 	}
 
 	// a form's editor ID: Tweaks' whenever its export is there, else Native EditorID Fix's, else the form's own (the kinds the game keeps),

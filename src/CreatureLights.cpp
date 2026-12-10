@@ -968,7 +968,7 @@ namespace Plugin
 		}
 
 		// a character's 3D came or went, by its form id: the task finds the actor and its stored body. node: only a queued load's body where
-		// no store call is hooked (SE / VR), which the game stores later and announces nowhere - held until the task hangs lights on it
+		// no store call is hooked (VR, a build not read), which the game stores later and announces nowhere - held until the task hangs lights on it
 		struct Loaded
 		{
 			RE::FormID                    id{ 0 };
@@ -1011,8 +1011,8 @@ namespace Plugin
 
 		// another mod's lights on a creature of ours come at three game calls: Light Placer hangs a body's lights inside the call that adds
 		// a part's addon nodes (PartAdded) and an art's in the effect's Init (ArtInit), and a lit ability's light is made by the Light
-		// effect's own call (NoteLightMade). Where those and the store call are hooked, a note is one look. Where one is missing (no store
-		// call on SE and 1.7.104, no call site at all on VR) a creature that just came, or wears something new, is looked at for a few
+		// effect's own call (NoteLightMade). Where those and the store call are hooked, a note is one look. Where one is missing (no call
+		// site at all on VR, none on a build whose sites were not read) a creature that just came, or wears something new, is looked at for a few
 		// frames and then left alone. Only a stored body is walked: a body still loading may be another thread's
 		constexpr int     kLooksWaiting = 120;  // while its body is not stored yet, about two seconds
 		constexpr int     kLooksStored = 12;    // once it is
@@ -1790,18 +1790,20 @@ namespace Plugin
 			SKSE::log::info("impact rows: a splash is lit at the call that sets its copy up (+0x{:X} in the exe)", site - REL::Module::get().base());
 		}
 
-		// Store3D's one call into its loaded event (1.6.1170: 19730 +0x106 -> 19731, the Signatures rows), checked before it is written;
-		// the Load3D hooks stop noting a queued load only when it is in. Only the build whose site was read and tested takes it, judged
-		// before any id is looked up (a missing id would stop the game); SE, VR and other AE builds keep noting a queued load at Load3D
+		// Store3D's one call into its loaded event (19730 +0x106 -> 19731; 1.5.97: 19303 +0x106 -> 19304 - the Signatures rows), checked
+		// before it is written; the Load3D hooks stop noting a queued load only when it is in. Only the builds whose site was read take
+		// it, judged before any id is looked up (a missing id would stop the game); VR and every other build note it at Load3D
 		void InstallStoreSite()
 		{
-			if (!REL::Module::IsAE() || REL::Module::get().version() != REL::Version{ 1, 6, 1170, 0 }) {
-				SKSE::log::info("bodies: noted at Load3D (the store call is read and tested on 1.6.1170 only)");
+			const auto version = REL::Module::get().version();
+			const bool read = version == REL::Version{ 1, 5, 97, 0 } || version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 7, 104, 0 };
+			if (REL::Module::IsVR() || !read) {
+				SKSE::log::info("bodies: noted at Load3D (the store call is read on 1.5.97, 1.6.1170 and 1.7.104 only)");
 				return;
 			}
 			auto&        trampoline = SKSE::GetTrampoline();
-			const auto   event = REL::Relocation<std::uintptr_t>{ REL::ID(19731) }.address();
-			const auto   site = REL::Relocation<std::uintptr_t>{ REL::ID(19730) }.address() + 0x106;
+			const auto   event = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19304, 19731) }.address();
+			const auto   site = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19303, 19730) }.address() + 0x106;
 			std::int32_t rel = 0;
 			const bool   call = LightKit::IsCallAt(site);
 			if (call) {

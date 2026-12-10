@@ -130,7 +130,7 @@ namespace Plugin
 	inline constexpr std::size_t kSpellSiteBytes = 6 * 14;
 	// the call that sets a splash's copy up (CreatureLights.cpp InstallImpactCopied), one 5-byte call
 	inline constexpr std::size_t kImpactSiteBytes = 14;
-	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite, AE), one 5-byte call
+	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite), one 5-byte call
 	inline constexpr std::size_t kStoreSiteBytes = 14;
 	// set once at data load when that call is hooked: a queued load's body is then noted at its store, on any thread, and the two
 	// Load3D hooks note no queued load

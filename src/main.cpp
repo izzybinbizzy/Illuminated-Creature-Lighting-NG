@@ -87,19 +87,16 @@ namespace
 			try {
 				LoadSettings();  // before DevBench can change one and save the rest
 			} catch (const std::exception& e) {
-				SKSE::log::critical("Settings.ini could not be read: {} - {}", e.what(), MarkSettingsUnread() ? "every setting keeps its default this session and the file is not saved over" : "its settings were read whole (only their log lines failed)");
+				SKSE::log::critical("Settings.ini could not be read: {} - {}", e.what(), MarkSettingsUnread());
 			} catch (...) {
-				SKSE::log::critical("Settings.ini could not be read - {}", MarkSettingsUnread() ? "every setting keeps its default this session and the file is not saved over" :
-																								  "its settings were read whole (only their log lines failed)");
+				SKSE::log::critical("Settings.ini could not be read - {}", MarkSettingsUnread());
 			}
 			try {
 				LoadAdvanced();
 			} catch (const std::exception& e) {
-				MarkAdvancedUnread();
-				SKSE::log::critical("the Advanced Settings could not be read: {} - every value keeps its default this session", e.what());
+				SKSE::log::critical("the Advanced Settings could not be read: {} - {}", e.what(), MarkAdvancedUnread());
 			} catch (...) {
-				MarkAdvancedUnread();
-				SKSE::log::critical("the Advanced Settings could not be read - every value keeps its default this session");
+				SKSE::log::critical("the Advanced Settings could not be read - {}", MarkAdvancedUnread());
 			}
 			OfferToDevBench();
 			break;

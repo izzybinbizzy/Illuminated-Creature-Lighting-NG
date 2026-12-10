@@ -237,9 +237,10 @@ namespace Plugin
 					Guarded("a switched-off creature's spell light", [&]() { CullMade(made, a_light, a_ref); });
 				}
 				// only site 0 is a Light effect's own call (the Signatures row 34381 +0xE2): the others make casting and projectile lights,
-				// which another mod's lights never are, so they note nothing
+				// which another mod's lights never are, so they note nothing. Only on a build whose call was read (gLightSiteHooked): on
+				// another the frame-by-frame look stays and a note would only add a walk
 				if constexpr (N == 0) {
-					if (made) {
+					if (made && gLightSiteHooked.load(std::memory_order_relaxed)) {
 						NoteLightMade(a_ref);
 					}
 				}
@@ -292,8 +293,9 @@ namespace Plugin
 			};
 			using Site = REL::Relocation<std::uintptr_t>;
 			// a Light effect makes its light at this call (the Signatures row 34381; its twin 34379 is reached by nothing - its row): a lit
-			// ability's light is noted from it, so the one look a note gives (TheirsAnnounced) is trusted only on a build whose site was read
-			// - another build keeps the frame-by-frame look, as the store and part sites do
+			// ability's light is noted from it, so the one look a note gives (TheirsAnnounced) is trusted, and a note made, only on a build
+			// whose site was read - another build keeps the frame-by-frame look, as the store and part sites do. The call itself is wrapped
+			// on every SE / AE build for the switch's cull, as all six sites have been since the switches came (IsCallAt guards each)
 			const auto version = REL::Module::get().version();
 			const bool read = version == REL::Version{ 1, 5, 97, 0 } || version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 7, 104, 0 };
 			wrap(Site{ RELOCATION_ID(33603, 34381), REL::VariantOffset(0xAC, 0xE2, 0xAC) }.address(), LightSite<0>::func, LightSite<0>::thunk, "a Light effect's light call");

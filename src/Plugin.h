@@ -139,7 +139,8 @@ namespace Plugin
 	inline std::atomic<bool> gStoreHooked{ false };
 	// the three calls that add a worn part's addon nodes (CreatureLights.cpp InstallPartSites), 5-byte calls
 	inline constexpr std::size_t kPartSiteBytes = 3 * 14;
-	// set once at data load when a Light effect's light call is wrapped (SpellLights.cpp): a lit ability's light is then noted as it is made
+	// set once at data load when a Light effect's light call is wrapped - only on the builds whose call was read, 1.5.97, 1.6.1170 and
+	// 1.7.104 (SpellLights.cpp): a lit ability's light is then noted as it is made, one look per note
 	inline std::atomic<bool> gLightSiteHooked{ false };
 	// any thread: the game's light call made a light for this reference - a lit ability's on a creature is another mod's (one read when none is)
 	void NoteLightMade(RE::TESObjectREFR* a_ref) noexcept;

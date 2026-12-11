@@ -113,7 +113,10 @@ namespace Plugin
 			there = std::filesystem::exists(kPath, ec) || ec;
 		} catch (...) {
 		}
-		if (!there) {
+		// the values are not used: a damaged file's "its readable values are used" no longer holds
+		gDamaged.store(false, std::memory_order_relaxed);
+		// a file already held (it could not be read) stays held even if it is gone by now: every save this session is refused
+		if (!there && !gUnread.load(std::memory_order_relaxed)) {
 			return "every setting keeps its default this session (there is no file yet, so a save writes one)";
 		}
 		gUnread.store(true, std::memory_order_relaxed);
@@ -123,7 +126,9 @@ namespace Plugin
 	const char* MarkAdvancedUnread() noexcept
 	{
 		if (gAdvancedTaken.load(std::memory_order_acquire)) {
-			return "its values were read and are used (only their log lines failed)";
+			return gAdvancedUnread.load(std::memory_order_acquire) ?
+			           "its values were taken, but a file was not read whole and keeps its defaults (the warning above names it); only the log lines after failed" :
+			           "its values were read and are used (only their log lines failed)";
 		}
 		// the values are not used: a damaged file's "its readable values are used" no longer holds
 		gAdvancedDamaged.store(false, std::memory_order_release);

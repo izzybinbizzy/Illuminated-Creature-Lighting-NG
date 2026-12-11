@@ -83,23 +83,40 @@ namespace
 		case SKSE::MessagingInterface::kPostLoad:
 			// the settings files are read inside SKSE's message: nothing that throws on the way (a stream, no memory) may leave it. Each
 			// file on its own, so a failed Settings.ini still lets the Advanced Settings be read; a failed one is never saved over this
-			// session (DevBench and the menu save through SaveSettings, which refuses an unread file)
+			// session (DevBench and the menu save through SaveSettings, which refuses an unread file). A log line that throws inside a catch
+			// would leave the message, so each is caught on its own, the unread mark taken first
 			try {
 				LoadSettings();  // before DevBench can change one and save the rest
 			} catch (const std::exception& e) {
-				SKSE::log::critical("Settings.ini could not be read: {} - {}", e.what(), MarkSettingsUnread());
+				const char* held = MarkSettingsUnread();
+				try {
+					SKSE::log::critical("Settings.ini could not be read: {} - {}", e.what(), held);
+				} catch (...) {
+				}
 				LogSettingsCause();
 			} catch (...) {
-				SKSE::log::critical("Settings.ini could not be read - {}", MarkSettingsUnread());
+				const char* held = MarkSettingsUnread();
+				try {
+					SKSE::log::critical("Settings.ini could not be read - {}", held);
+				} catch (...) {
+				}
 				LogSettingsCause();
 			}
 			try {
 				LoadAdvanced();
 			} catch (const std::exception& e) {
-				SKSE::log::critical("the Advanced Settings could not be read: {} - {}", e.what(), MarkAdvancedUnread());
+				const char* held = MarkAdvancedUnread();
+				try {
+					SKSE::log::critical("the Advanced Settings could not be read: {} - {}", e.what(), held);
+				} catch (...) {
+				}
 				LogAdvancedCause();
 			} catch (...) {
-				SKSE::log::critical("the Advanced Settings could not be read - {}", MarkAdvancedUnread());
+				const char* held = MarkAdvancedUnread();
+				try {
+					SKSE::log::critical("the Advanced Settings could not be read - {}", held);
+				} catch (...) {
+				}
 				LogAdvancedCause();
 			}
 			OfferToDevBench();

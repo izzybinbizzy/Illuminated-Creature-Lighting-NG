@@ -15,7 +15,7 @@ namespace EnbShaderLightsChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 7;
+	inline constexpr int kCount = 8;
 
 #define ENBL_CHECK(x) a_check((x), #x, __LINE__)
 

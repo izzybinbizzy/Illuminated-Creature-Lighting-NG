@@ -7,8 +7,8 @@
 // Fixes/CacheEditorIDs.cpp, Settings.h). Nothing of its code is copied: we call its export the way powerof3's own CLibUtil asks it.
 // It is REQUIRED (rule file 2 rule 19c, requirements over rebuilds): no editor ID keeping of our own exists. Judged ONCE, after the
 // data has loaded: the DLL is loaded, it has the export, its ini leaves Load EditorIDs on, and the export names a known form; when it
-// does not, the log says so and one box at data load names what to install. Native EditorID Fix (Kitsuune, credited) is the other source
-// the box accepts: at its default it keeps every editor ID in its own table and the game's editor-ID map and gives them through its published
+// does not, the log says so and names what to install. Native EditorID Fix (Kitsuune, credited) is the other source
+// accepted: at its default it keeps every editor ID in its own table and the game's editor-ID map and gives them through its published
 // API (NEIF_GetEditorIDLookupState, NEIF_GetEditorID taking the form ID and type by value - the API's facts, none of its code copied); in
 // its native mode the game's own GetFormEditorID answers too. The game-free part, with the off-game tests, is Po3TweaksText.h.
 
@@ -37,14 +37,14 @@ namespace Po3Tweaks
 			return fn;
 		}
 
-		// read inside the data-loaded work: a path, stream or allocation failure reads as off (Judge then names what to check), never throws
+		// never throws: an ini that cannot be read counts as the key's own default, on, and the proof form then decides
 		[[nodiscard]] inline bool IniOn() noexcept
 		{
 			try {
 				std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini");
 				return Po3TweaksText::LoadsEditorIDs(in);
 			} catch (...) {
-				return false;
+				return true;
 			}
 		}
 

@@ -122,7 +122,7 @@ namespace Plugin
 
 	void                      ReadSpellRecords();                             // data load: the records the spell and burst rows name get a light of ours
 	[[nodiscard]] bool        ArtLeftToLightPlacer();                         // Light Placer loaded: it lights the art rows from our own file
-	void                      WarnIfNoLightPlacer(std::string_view a_mod);    // data load: one box on Community Shaders without Light Placer
+	void                      WarnIfNoLightPlacer(std::string_view a_mod);    // data load: one log line on Community Shaders without Light Placer
 	void                      ApplySpellRecords(const Anima::Settings& a_s);  // the settings onto them (data load, the menu)
 	[[nodiscard]] std::size_t SpellRecordCount();
 	// the records whose light slot holds a light of ours now, as "<form id hex>" (a test reads one record by its form id)

@@ -146,7 +146,6 @@ namespace Plugin
 			a_one = {};
 		}
 
-		// the light limit is Light Limit Fix's, linear or inverse square alike
 		// lit creatures at once (the Advanced Settings file): Light Limit Fix's budget, linear or inverse square alike
 		[[nodiscard]] std::size_t Cap() { return LightLimitFix() ? Anima::gTuning.litShaders : Anima::gTuning.litPlain; }
 

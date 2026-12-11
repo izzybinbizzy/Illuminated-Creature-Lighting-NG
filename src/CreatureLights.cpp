@@ -1780,6 +1780,13 @@ namespace Plugin
 				SKSE::log::info("impact rows: VR - a splash keeps no light of mine");
 				return;
 			}
+			// an AE build whose splash call was not read stands down (plugin framework section 2), and no trampoline room is asked for it
+			if (REL::Module::IsAE() && !SitesRead()) {
+				SKSE::log::info(
+					"impact rows: the splash call is read on 1.6.1170 and 1.7.104 only (AE); a splash keeps no light of mine on this "
+					"game");
+				return;
+			}
 			auto&      trampoline = SKSE::GetTrampoline();
 			const auto site = FindImpactCopiedSite();
 			if (!site || !LightKit::IsCallAt(site) || trampoline.free_size() < kImpactSiteBytes) {
@@ -1837,7 +1844,8 @@ namespace Plugin
 
 		[[nodiscard]] std::optional<PartSitePlan> PartSitesRead()
 		{
-			if (REL::Module::IsVR()) {
+			// the shared table first (SitesRead, which the trampoline request asks too); this one keeps only each build's ids and offsets
+			if (REL::Module::IsVR() || !SitesRead()) {
 				return std::nullopt;
 			}
 			const auto version = REL::Module::get().version();

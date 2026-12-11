@@ -52,6 +52,8 @@ namespace Plugin
 	[[nodiscard]] bool            SettingsUnread() noexcept;      // the file is there and was not read whole: nothing saved this session
 	const char*                   MarkSettingsUnread() noexcept;  // its read failed (a throw): a file there whose values were not taken is held; gives what holds, for the log
 	const char*                   MarkAdvancedUnread() noexcept;  // the Advanced Settings read failed (a throw): unless their values were taken the menu names them unread; gives what holds
+	void                          LogSettingsCause() noexcept;    // after the critical line: why Settings.ini was not read, unless logged already
+	void                          LogAdvancedCause() noexcept;    // after the critical line: the Advanced warnings not logged yet
 	[[nodiscard]] bool            SettingsDamaged() noexcept;     // held unread only for a few letters that are not UTF-8: its values are used
 	[[nodiscard]] std::string     AdvancedUnread();               // the Advanced Settings files not read whole, by name (with the title when none was used), or empty
 	[[nodiscard]] bool            AdvancedDamaged() noexcept;     // an Advanced Settings file read with a few letters that are not UTF-8: its readable values used

@@ -1783,7 +1783,7 @@ namespace Plugin
 			// an AE build whose splash call was not read stands down (plugin framework section 2), and no trampoline room is asked for it
 			if (REL::Module::IsAE() && !SitesRead()) {
 				SKSE::log::info(
-					"impact rows: the splash call is read on 1.6.1170 and 1.7.104 only (AE); a splash keeps no light of mine on this "
+					"impact rows: this game build's splash call was not read (SitesRead); a splash keeps no light of mine on this "
 					"game");
 				return;
 			}

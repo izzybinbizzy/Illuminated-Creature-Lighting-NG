@@ -88,15 +88,19 @@ namespace
 				LoadSettings();  // before DevBench can change one and save the rest
 			} catch (const std::exception& e) {
 				SKSE::log::critical("Settings.ini could not be read: {} - {}", e.what(), MarkSettingsUnread());
+				LogSettingsCause();
 			} catch (...) {
 				SKSE::log::critical("Settings.ini could not be read - {}", MarkSettingsUnread());
+				LogSettingsCause();
 			}
 			try {
 				LoadAdvanced();
 			} catch (const std::exception& e) {
 				SKSE::log::critical("the Advanced Settings could not be read: {} - {}", e.what(), MarkAdvancedUnread());
+				LogAdvancedCause();
 			} catch (...) {
 				SKSE::log::critical("the Advanced Settings could not be read - {}", MarkAdvancedUnread());
+				LogAdvancedCause();
 			}
 			OfferToDevBench();
 			break;

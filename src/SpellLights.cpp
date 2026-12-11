@@ -275,12 +275,16 @@ namespace Plugin
 			}
 			// a call at a fixed offset inside a function is right only on the builds whose function was read (the plugin framework section
 			// 2): checked before any id is looked up, so a build the Address Library lacks an id for never stops at one either
-			const auto version = REL::Module::get().version();
-			if (version != REL::Version{ 1, 5, 97, 0 } && version != REL::Version{ 1, 6, 1170, 0 } && version != REL::Version{ 1, 7, 104, 0 }) {
+			if (!SpellSitesRead()) {
 				SKSE::log::info(
 					"creature switches: game version {} - its spell-light calls were not read, so a switched-off creature's casting lights, bolts and "
 					"bursts keep their light and a lit ability is looked at for a few frames",
-					version.string());
+					REL::Module::get().version().string());
+				if (gReLightRuns) {
+					SKSE::log::info(
+						"creature spells: RE::Light runs - our casting and projectile lights are made by nothing of ours here: those "
+						"records keep their own light");
+				}
 				return;
 			}
 			auto& trampoline = SKSE::GetTrampoline();

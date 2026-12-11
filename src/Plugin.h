@@ -130,6 +130,13 @@ namespace Plugin
 	[[nodiscard]] std::array<std::uint64_t, 5> SwitchCulls();
 	// the trampoline room the spell-light call sites take (SpellLights.cpp): four light-making calls and two updates, 14 bytes each
 	inline constexpr std::size_t kSpellSiteBytes = 6 * 14;
+	// the builds whose six spell-light calls were read at the offsets the code uses (the Signatures rows; plugin framework section 2):
+	// elsewhere the sites stand down and take no trampoline room. Asked before any id is looked up
+	[[nodiscard]] inline bool SpellSitesRead()
+	{
+		const auto v = REL::Module::get().version();
+		return v == REL::Version{ 1, 5, 97, 0 } || v == REL::Version{ 1, 6, 1170, 0 } || v == REL::Version{ 1, 7, 104, 0 };
+	}
 	// the call that sets a splash's copy up (CreatureLights.cpp InstallImpactCopied), one 5-byte call
 	inline constexpr std::size_t kImpactSiteBytes = 14;
 	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite), one 5-byte call
@@ -139,8 +146,9 @@ namespace Plugin
 	inline std::atomic<bool> gStoreHooked{ false };
 	// the three calls that add a worn part's addon nodes (CreatureLights.cpp InstallPartSites), 5-byte calls
 	inline constexpr std::size_t kPartSiteBytes = 3 * 14;
-	// set once at data load when a Light effect's light call is wrapped - only on the builds whose call was read, 1.5.97, 1.6.1170 and
-	// 1.7.104 (SpellLights.cpp): a lit ability's light is then noted as it is made, one look per note
+	// set once at data load when a Light effect's light call is wrapped - only on the builds whose call was read (SpellSitesRead), and
+	// only when the sites go in at all: a spell target or a stream row in the creatures files (SpellLights.cpp). A lit ability's light is
+	// then noted as it is made, one look per note; otherwise the few-frame look covers it
 	inline std::atomic<bool> gLightSiteHooked{ false };
 	// any thread: the game's light call made a light for this reference - a lit ability's on a creature is another mod's (one read when none is)
 	void NoteLightMade(RE::TESObjectREFR* a_ref) noexcept;

@@ -143,9 +143,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	const bool            vr = REL::Module::IsVR();
 	const bool            ae = REL::Module::IsAE();
 	info.trampoline = !vr;
-	info.trampolineSize = vr ? 0 :
-	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
-	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE;
+	// the spell sites only where they go in (Plugin::SpellSitesRead)
+	const bool read = Plugin::SpellSitesRead();
+	info.trampolineSize = vr          ? 0 :
+	                      !read && ae ? kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
+	                      !read       ? kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE :
+	                      ae          ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
+	                                    kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {

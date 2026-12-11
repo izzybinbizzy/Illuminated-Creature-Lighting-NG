@@ -135,21 +135,21 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	// store call (CreatureLights.cpp), the three part calls and the shared Floor Light Fix's (AE 2 x 14, 1.5.97
 	// its drain call alone); none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
+	using Plugin::kAeOnlySpellSiteBytes;
 	using Plugin::kImpactSiteBytes;
 	using Plugin::kPartSiteBytes;
 	using Plugin::kSpellSiteBytes;
 	using Plugin::kStoreSiteBytes;
-	constexpr std::size_t kAeOnlySpellSiteBytes = 14;
-	const bool            vr = REL::Module::IsVR();
-	const bool            ae = REL::Module::IsAE();
-	info.trampoline = !vr;
-	// the spell sites only where they go in (Plugin::SpellSitesRead)
-	const bool read = Plugin::SpellSitesRead();
+	const bool vr = REL::Module::IsVR();
+	const bool ae = REL::Module::IsAE();
+	// only what this game writes: on a build whose sites were not read (Plugin::SitesRead) only SE's impact site, found from the vtable
+	const bool read = Plugin::SitesRead();
 	info.trampolineSize = vr          ? 0 :
-	                      !read && ae ? kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
-	                      !read       ? kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE :
+	                      !read && ae ? 0 :
+	                      !read       ? kImpactSiteBytes :
 	                      ae          ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
 	                                    kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE;
+	info.trampoline = info.trampolineSize > 0;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {

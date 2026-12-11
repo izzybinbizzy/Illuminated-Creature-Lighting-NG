@@ -7,6 +7,7 @@
 #pragma once
 
 #include "AnimaMath.h"
+#include "FloorLightMath.h"
 #include "LightKit.h"
 
 namespace Plugin
@@ -52,7 +53,7 @@ namespace Plugin
 	const char*                   MarkSettingsUnread() noexcept;  // its read failed (a throw): a file there whose values were not taken is held; gives what holds, for the log
 	const char*                   MarkAdvancedUnread() noexcept;  // the Advanced Settings read failed (a throw): unless their values were taken the menu names them unread; gives what holds
 	[[nodiscard]] bool            SettingsDamaged() noexcept;     // held unread only for a few letters that are not UTF-8: its values are used
-	[[nodiscard]] std::string     AdvancedUnread();               // the Advanced Settings files not read whole, by name, or empty: their values are not used
+	[[nodiscard]] std::string     AdvancedUnread();               // the Advanced Settings files not read whole, by name (the title when none was used), or empty
 	[[nodiscard]] bool            AdvancedDamaged() noexcept;     // an Advanced Settings file read with a few letters that are not UTF-8: its readable values used
 	[[nodiscard]] Anima::Settings SettingsNow();
 	void                          UpdateSettings(const std::function<void(Anima::Settings&)>& a_change);  // under the lock, clamped
@@ -130,12 +131,15 @@ namespace Plugin
 	[[nodiscard]] std::array<std::uint64_t, 5> SwitchCulls();
 	// the trampoline room the spell-light call sites take (SpellLights.cpp): four light-making calls and two updates, 14 bytes each
 	inline constexpr std::size_t kSpellSiteBytes = 6 * 14;
-	// the builds whose six spell-light calls were read at the offsets the code uses (the Signatures rows; plugin framework section 2):
-	// elsewhere the sites stand down and take no trampoline room. Asked before any id is looked up
-	[[nodiscard]] inline bool SpellSitesRead()
+	// the AE-only casting art site's share of kSpellSiteBytes
+	inline constexpr std::size_t kAeOnlySpellSiteBytes = 14;
+	// the builds whose call sites were read at the offsets the code uses (the Signatures rows; plugin framework section 2) - the spell,
+	// store, part and impact sites and the floor light fix's, one table: elsewhere they stand down and take no trampoline room. Asked
+	// before any id is looked up
+	[[nodiscard]] inline bool SitesRead()
 	{
 		const auto v = REL::Module::get().version();
-		return v == REL::Version{ 1, 5, 97, 0 } || v == REL::Version{ 1, 6, 1170, 0 } || v == REL::Version{ 1, 7, 104, 0 };
+		return FloorLightMath::SitesRead(v.major(), v.minor(), v.patch());
 	}
 	// the call that sets a splash's copy up (CreatureLights.cpp InstallImpactCopied), one 5-byte call
 	inline constexpr std::size_t kImpactSiteBytes = 14;
@@ -146,7 +150,7 @@ namespace Plugin
 	inline std::atomic<bool> gStoreHooked{ false };
 	// the three calls that add a worn part's addon nodes (CreatureLights.cpp InstallPartSites), 5-byte calls
 	inline constexpr std::size_t kPartSiteBytes = 3 * 14;
-	// set once at data load when a Light effect's light call is wrapped - only on the builds whose call was read (SpellSitesRead), and
+	// set once at data load when a Light effect's light call is wrapped - only on the builds whose call was read (SitesRead), and
 	// only when the sites go in at all: a spell target or a stream row in the creatures files (SpellLights.cpp). A lit ability's light is
 	// then noted as it is made, one look per note; otherwise the few-frame look covers it
 	inline std::atomic<bool> gLightSiteHooked{ false };

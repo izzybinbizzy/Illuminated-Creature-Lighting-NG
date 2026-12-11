@@ -275,7 +275,7 @@ namespace Plugin
 			}
 			// a call at a fixed offset inside a function is right only on the builds whose function was read (the plugin framework section
 			// 2): checked before any id is looked up, so a build the Address Library lacks an id for never stops at one either
-			if (!SpellSitesRead()) {
+			if (!SitesRead()) {
 				SKSE::log::info(
 					"creature switches: game version {} - its spell-light calls were not read, so a switched-off creature's casting lights, bolts and "
 					"bursts keep their light and a lit ability is looked at for a few frames",
@@ -287,10 +287,16 @@ namespace Plugin
 				}
 				return;
 			}
-			auto& trampoline = SKSE::GetTrampoline();
-			if (trampoline.free_size() < kSpellSiteBytes) {
+			auto&             trampoline = SKSE::GetTrampoline();
+			const std::size_t need = REL::Module::IsAE() ? kSpellSiteBytes : kSpellSiteBytes - kAeOnlySpellSiteBytes;
+			if (trampoline.free_size() < need) {
 				SKSE::log::warn("creature switches: {} of the {} trampoline bytes free; a switched-off creature's spells keep their light", trampoline.free_size(),
-					kSpellSiteBytes);
+					need);
+				if (gReLightRuns) {
+					SKSE::log::info(
+						"creature spells: RE::Light runs - our casting and projectile lights are made by nothing of ours here: those "
+						"records keep their own light");
+				}
 				return;
 			}
 			std::size_t hooked = 0, wanted = 0;

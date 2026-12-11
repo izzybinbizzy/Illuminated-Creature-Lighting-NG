@@ -1591,6 +1591,10 @@ namespace Plugin
 			// AE: the place read in the exe by its Address Library id (30074 +0xAA), taken only when the code there still has that shape - a
 			// byte scan could take an operand byte for a call
 			if (REL::Module::IsAE()) {
+				// the id only on the builds read: one the Address Library lacks would stop the game
+				if (!SitesRead()) {
+					return 0;
+				}
 				const REL::Relocation<std::uintptr_t> check{ REL::ID(30074) };
 				const auto                            site = CallBeforeNameClear(check.address() + 0xAA, 13);
 				return site == check.address() + 0xAA ? site : 0;
@@ -1796,9 +1800,7 @@ namespace Plugin
 		// it, judged before any id is looked up (a missing id would stop the game); VR and every other build note it at Load3D
 		void InstallStoreSite()
 		{
-			const auto version = REL::Module::get().version();
-			const bool read = version == REL::Version{ 1, 5, 97, 0 } || version == REL::Version{ 1, 6, 1170, 0 } || version == REL::Version{ 1, 7, 104, 0 };
-			if (REL::Module::IsVR() || !read) {
+			if (REL::Module::IsVR() || !SitesRead()) {
 				SKSE::log::info("bodies: noted at Load3D (the store call is read on 1.5.97, 1.6.1170 and 1.7.104 only)");
 				return;
 			}

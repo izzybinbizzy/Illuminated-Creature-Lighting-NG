@@ -913,6 +913,7 @@ namespace StreamRows
 	void Install(const Host& a_host)
 	{
 		gHost = a_host;
+		gRowShadowWas = RowShadowOn();  // the first change of the host's answer, either way, re-hangs the rows in the air
 		StaffFired::Note();
 		Load3D<RE::BeamProjectile>::Install();  // a bolt's row of lights (BeamRow.h)
 		Release3D<RE::BeamProjectile>::Install();
@@ -969,8 +970,14 @@ namespace StreamRows
 		for (const auto& w : heldBack) {
 			ParkRow(w.ref.get(), RowPark::Why::kHeldBack, w.fired);
 		}
+		// hung again here, never through the parked queue (a full queue would drop it): HangRow parks only one that cannot hang now
 		for (const auto& w : again) {
-			ParkRow(w.ref.get(), RowPark::Why::kCap, w.fired);
+			auto*      root = w.ref ? w.ref->Get3D() : nullptr;
+			const auto base = w.ref && w.ref->GetBaseObject() ? w.ref->GetBaseObject()->GetFormID() : 0;
+			const auto rec = gRows.find(base);
+			if (root && root->parent && root->AsNode() && rec != gRows.end()) {
+				HangRow(w.ref.get(), root->AsNode(), base, rec->second, w.fired);
+			}
 		}
 		gSwitchesMoved.store(true, std::memory_order_relaxed);
 		gAwake.store(true, std::memory_order_relaxed);

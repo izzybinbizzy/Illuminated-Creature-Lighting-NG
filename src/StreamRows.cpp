@@ -948,7 +948,7 @@ namespace StreamRows
 		// parked after the lock: parking lets ended projectiles go, and a last reference let go under gLiveLock runs the game's release
 		// (our hooked Release3DRelatedData), which takes the lock again on this thread
 		std::vector<Waiting> heldBack;
-		// the row shadow switched: every row still on is hung again on the next frame (parked as a retry), with or without its shadow light
+		// the row shadow switched: every row still on is hung again below, with or without its shadow light
 		std::vector<Waiting> again;
 		const bool           rowShadow = RowShadowOn();
 		const bool           shadowMoved = rowShadow != gRowShadowWas;

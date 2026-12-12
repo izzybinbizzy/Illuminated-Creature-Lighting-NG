@@ -423,8 +423,9 @@ namespace StreamRows
 			const double      seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 			const bool        flickers = gHost.flicker && gHost.flicker();
 			const bool        shaped = gHost.shaped && gHost.shaped();
-			// the game's own time since the last frame (none while paused), only for the frame's own pass
-			const float      frameSeconds = a_frame ? std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, 0.25f) : 0.0f;
+			// the game's own time since the last frame (none while paused), only for the frame's own pass and only with row shadows on
+			const bool       shadowOn = RowShadowOn();
+			const float      frameSeconds = a_frame && shadowOn ? std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, 0.25f) : 0.0f;
 			RE::NiUpdateData update{};
 			for (auto& [root, live] : gLive) {
 				if (!live.beam || !live.root || live.lights.empty()) {
@@ -444,25 +445,26 @@ namespace StreamRows
 					BeamRow::Lay(row, length, static_cast<int>(live.lights.size()), rec->second.reach, kRowHeight);
 				}
 				// nothing drawn, no one casting it, or no spot at all (a row with no reach): the row rests dark
-				const bool  rests = stopped || row.empty();
-				const float held = live.steady;
-				if (rests != live.resting) {
-					live.steady = 0.0f;
-				} else if (a_frame) {
-					live.steady += frameSeconds;
-				}
-				live.resting = rests;
+				const bool rests = stopped || row.empty();
 				// a lit row asks for a seat at once (a bolt may live less than the settle); one dark kSeatSettle seconds gives it back, so a
-				// row that blinks dark keeps its shadow light (SeatRows, outside this pass; nothing asked with no row shadow and no seat)
-				const bool lit = !rests && live.seatRest;
-				const bool settledDark = rests && !live.seatRest && held < kSeatSettle && live.steady >= kSeatSettle;
-				if (lit || settledDark) {
-					live.seatRest = rests;
-					live.seatTries = 0;
-					if (live.shadow != kNoShadow || RowShadowOn()) {
+				// row that blinks dark keeps its shadow light (SeatRows, outside this pass). With no row shadow from the host and no seat
+				// held none of it runs
+				if (shadowOn || live.shadow != kNoShadow) {
+					const float held = live.steady;
+					if (rests != live.resting) {
+						live.steady = 0.0f;
+					} else if (a_frame) {
+						live.steady += frameSeconds;
+					}
+					const bool lit = !rests && live.seatRest;
+					const bool settledDark = rests && !live.seatRest && held < kSeatSettle && live.steady >= kSeatSettle;
+					if (lit || settledDark) {
+						live.seatRest = rests;
+						live.seatTries = 0;
 						gSeatsMoved.store(true, std::memory_order_relaxed);
 					}
 				}
+				live.resting = rests;
 				if (rests) {
 					for (auto& bs : live.lights) {
 						if (auto* light = bs ? netimmerse_cast<RE::NiPointLight*>(bs->light.get()) : nullptr) {

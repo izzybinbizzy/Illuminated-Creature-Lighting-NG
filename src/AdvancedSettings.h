@@ -395,15 +395,18 @@ namespace AdvancedSettings
 	}
 
 	// what Load returns when LoadFiles threw (its own function, so the off-game checks run it): every value at its default, failed, the
-	// cause in the warnings, and named for the menu each file that is there (the player's file is in no download; the shipped one too when
-	// it was just written - its values were not applied this session either), else the shipped file's name. Only Defaults can throw out
-	[[nodiscard]] inline Result Failed(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs)
+	// cause in the warnings (a_cause: the exception's own words, when it had any), and named for the menu each file that is there and was
+	// not just written by this read (the player's file is in no download), else the Advanced Settings by the mod's title, as the hosts
+	// name them when no name could be kept. Only Defaults can throw out
+	[[nodiscard]] inline Result Failed(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool a_wrote = false,
+		std::string_view a_cause = {})
 	{
 		Result r{ Defaults(a_knobs), {}, 0, false };
 		r.failed = true;
 		// each part on its own, so one that cannot be made (no memory) never takes the others with it; r.failed reaches the menu regardless
 		try {
-			r.warnings.emplace_back("the settings files could not be read (a file system or memory failure); every value keeps its default this session");
+			r.warnings.push_back(std::string("the settings files could not be read (") + (a_cause.empty() ? "a file system or memory failure" : std::string(a_cause)) +
+								 "); every value keeps its default this session");
 		} catch (...) {
 			r.warnings = {};
 		}
@@ -411,7 +414,7 @@ namespace AdvancedSettings
 			std::error_code ec;
 			const auto      main = MainPath(a_folder, a_title);
 			const auto      custom = CustomPath(a_folder, a_title);
-			if (std::filesystem::exists(main, ec)) {
+			if (!a_wrote && std::filesystem::exists(main, ec)) {
 				r.unread.push_back(main.filename().string());
 			}
 			if (std::filesystem::exists(custom, ec)) {
@@ -422,7 +425,7 @@ namespace AdvancedSettings
 		}
 		try {
 			if (r.unread.empty()) {
-				r.unread.push_back(std::string(a_title) + " - Advanced Settings.ini");
+				r.unread.push_back(std::string(a_title) + " - Advanced Settings");
 			}
 		} catch (...) {
 			r.unread = {};
@@ -438,8 +441,10 @@ namespace AdvancedSettings
 	{
 		try {
 			return LoadFiles(a_folder, a_title, a_knobs, a_wrote);
+		} catch (const std::exception& e) {
+			return Failed(a_folder, a_title, a_knobs, a_wrote, e.what());
 		} catch (...) {
-			return Failed(a_folder, a_title, a_knobs);
+			return Failed(a_folder, a_title, a_knobs, a_wrote);
 		}
 	}
 }

@@ -239,13 +239,14 @@ namespace AdvancedSettingsChecks
 		ADVANCED_CHECK(!wrote && mineLocked.failed && mineLocked.values == std::vector<float>(values.begin(), values.end()) && mineLocked.warnings.size() == 1);
 		ADVANCED_CHECK(mineLocked.unread == std::vector<std::string>{ custom.filename().string() } && wideFile.unread.empty());
 		// Load's answer when its read threw: the defaults, failed, the cause, each file there named
-		const auto thrown = AdvancedSettings::Failed(dir, "A Mod", kSample);
+		const auto thrown = AdvancedSettings::Failed(dir, "A Mod", kSample, false, "no room");
 		ADVANCED_CHECK(thrown.failed && thrown.values == defaults && thrown.warnings.size() == 1 && thrown.read == 0 &&
+					   thrown.warnings[0].find("(no room)") != std::string::npos &&
 					   thrown.unread == (std::vector<std::string>{ main.filename().string(), custom.filename().string() }));
 		std::filesystem::remove_all(dir, ec);
-		// ... and with no file there, the shipped file's name, as the files are named
-		const auto noFile = AdvancedSettings::Failed(dir, "A Mod", kSample);
-		ADVANCED_CHECK(noFile.failed && noFile.unread == std::vector<std::string>{ main.filename().string() });
+		// ... and with no file there (or only the one this read wrote), the Advanced Settings by the mod's title, as the hosts name them
+		const auto noFile = AdvancedSettings::Failed(dir, "A Mod", kSample, true);
+		ADVANCED_CHECK(noFile.failed && noFile.unread == std::vector<std::string>{ "A Mod - Advanced Settings" });
 		ADVANCED_CHECK(!ec);
 	}
 

@@ -463,6 +463,9 @@ namespace StreamRows
 					if (shadowOn || live.shadow != kNoShadow) {
 						gSeatsMoved.store(true, std::memory_order_relaxed);
 					}
+				} else if (!rests && live.resting && live.shadow == kNoShadow && shadowOn) {
+					// back from a short rest without a seat: a seat freed meanwhile passed it by (SeatRows skips a resting row)
+					gSeatsMoved.store(true, std::memory_order_relaxed);
 				}
 				live.resting = rests;
 				if (rests) {

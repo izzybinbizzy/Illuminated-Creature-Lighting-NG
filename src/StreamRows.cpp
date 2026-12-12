@@ -32,8 +32,8 @@ namespace StreamRows
 		// flying spells never crowd the world's own shadow lights out of the lighting's few shadow slots
 		constexpr std::size_t   kMostRowShadows = 2;
 		constexpr std::size_t   kNoShadow = static_cast<std::size_t>(-1);
-		constexpr float         kSeatSettle = 0.5f;   // seconds a row's lit or dark state holds before its shadow seat follows it
-		constexpr std::uint32_t kSeatTries = 3;       // refused shadow lights asked again on the next frames, then left to the next seat event
+		constexpr float         kSeatSettle = 0.5f;   // seconds a seated row stays dark before it gives its shadow seat back
+		constexpr std::uint32_t kSeatTries = 3;       // shadow lights asked for in all when the scene refuses, then left to the next seat event
 		constexpr float         kRowPlain = 0.5f;     // every row off Community Shaders
 		constexpr float         kRowHeight = 100.0f;  // a beam's usual height over the ground it lights
 		constexpr int           kShaders = 0, kEnb = 1, kVanilla = 2;
@@ -412,7 +412,7 @@ namespace StreamRows
 		}
 
 		// every row spread over its length, strength and reach laid again for that length (BeamRow::Lay), once a frame (a_frame: the frame's
-		// own pass, the only one that counts a row's settled frames; a row hung or topped up is laid out at once too). Main thread,
+		// own pass, the only one that adds the game's seconds to a row's dark time; a row hung or topped up is laid out at once too). Main thread,
 		// gLiveLock held by the caller.
 		void MoveRows(bool a_frame = false)
 		{
@@ -685,7 +685,7 @@ namespace StreamRows
 		}
 
 		// the row-shadow seats given out again by swapping one light of a row in place, so its count and layout stay as they are: a row
-		// settled dark (or every row, the switch off) gives its seat back, a row settled lit takes a free one. Main thread.
+		// settled dark (or every row, the switch off) gives its seat back, a lit row takes a free one. Main thread.
 		void SeatRows(bool a_event)
 		{
 			auto* scene = LightKit::Scene();

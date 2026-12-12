@@ -58,7 +58,7 @@ namespace StreamRows
 	void                           Install(const Host& a_host);                           // data load, once, before Claim: the Load3D / Release3D hooks on bolts, flames and cones
 	std::size_t                    Claim(std::unordered_map<RE::FormID, Recipe> a_rows);  // this plugin's rows by projectile base record
 	void                           Recolor(RE::FormID a_base, const Recipe& a_recipe);    // a settings refresh changed one row's numbers
-	void                           Refresh();                                             // the host's switches moved: a row switched off goes and is parked, one switched on is hung
+	void                           Refresh();                                             // main thread: the host's switches moved - a row switched off goes and is parked, one switched on is hung, the row shadows are seated again next frame
 	bool                           Awake();                                               // something to move or let go: the host's player update calls Frame only while this is true
 	void                           Frame();                                               // main thread
 	void                           DropAll();                                             // kPreLoadGame / kNewGame

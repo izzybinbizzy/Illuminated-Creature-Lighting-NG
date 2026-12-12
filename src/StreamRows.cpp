@@ -447,20 +447,20 @@ namespace StreamRows
 				// nothing drawn, no one casting it, or no spot at all (a row with no reach): the row rests dark
 				const bool rests = stopped || row.empty();
 				// a lit row asks for a seat at once (a bolt may live less than the settle); one dark kSeatSettle seconds gives it back, so a
-				// row that blinks dark keeps its shadow light (SeatRows, outside this pass). With no row shadow from the host and no seat
-				// held none of it runs
-				if (shadowOn || live.shadow != kNoShadow) {
-					const float held = live.steady;
-					if (rests != live.resting) {
-						live.steady = 0.0f;
-					} else if (a_frame) {
-						live.steady += frameSeconds;
-					}
-					const bool lit = !rests && live.seatRest;
-					const bool settledDark = rests && !live.seatRest && held < kSeatSettle && live.steady >= kSeatSettle;
-					if (lit || settledDark) {
-						live.seatRest = rests;
-						live.seatTries = 0;
+				// row that blinks dark keeps its shadow light (SeatRows, outside this pass). The state is kept even with no row shadow (no
+				// time adds up then), so a switch turned on later finds it right; SeatRows is asked only with row shadows on or a seat held
+				const float held = live.steady;
+				if (rests != live.resting) {
+					live.steady = 0.0f;
+				} else if (a_frame) {
+					live.steady += frameSeconds;
+				}
+				const bool lit = !rests && live.seatRest;
+				const bool settledDark = rests && !live.seatRest && held < kSeatSettle && live.steady >= kSeatSettle;
+				if (lit || settledDark) {
+					live.seatRest = rests;
+					live.seatTries = 0;
+					if (shadowOn || live.shadow != kNoShadow) {
 						gSeatsMoved.store(true, std::memory_order_relaxed);
 					}
 				}
@@ -721,6 +721,11 @@ namespace StreamRows
 							gRowLights -= (std::min)(gRowLights, std::size_t{ 1 });
 							gShort = true;
 							gRoomFreed.store(true, std::memory_order_relaxed);  // the top-up hangs its plain light next frame
+							// a row left with no light starts over as dark: its first lit pass after the top-up asks for a seat again
+							if (live.lights.empty()) {
+								live.seatRest = true;
+								live.resting = true;
+							}
 						}
 					}
 					live.shadow = kNoShadow;
@@ -732,7 +737,8 @@ namespace StreamRows
 					}
 					auto*      node = live.root && live.root->parent ? live.root->AsNode() : nullptr;
 					const auto rec = gRows.find(live.base);
-					if (live.shadow != kNoShadow || live.seatRest || live.seatTries >= kSeatTries || live.lights.empty() || !node || rec == gRows.end()) {
+					if (live.shadow != kNoShadow || live.seatRest || live.resting || live.seatTries >= kSeatTries || live.lights.empty() || !node ||
+						rec == gRows.end()) {
 						continue;
 					}
 					const auto at = live.lights.size() / 2;

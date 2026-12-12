@@ -95,9 +95,7 @@ namespace Plugin
 		}
 		if (r.failed) {
 			for (const auto& file : r.unread) {
-				// a read that could name no file gives the title: named as the Advanced Settings, as the menu's other branch names it
-				const auto name = file == Anima::kAdvancedTitle ? std::string(Anima::kAdvancedTitle) + " - Advanced Settings" : file;
-				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + name;
+				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + file;
 			}
 			gAdvancedUnread.store(true, std::memory_order_release);
 		}

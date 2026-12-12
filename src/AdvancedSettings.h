@@ -394,6 +394,42 @@ namespace AdvancedSettings
 		return r;
 	}
 
+	// what Load returns when LoadFiles threw (its own function, so the off-game checks run it): every value at its default, failed, the
+	// cause in the warnings, and named for the menu each file that is there (the player's file is in no download; the shipped one too when
+	// it was just written - its values were not applied this session either), else the shipped file's name. Only Defaults can throw out
+	[[nodiscard]] inline Result Failed(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs)
+	{
+		Result r{ Defaults(a_knobs), {}, 0, false };
+		r.failed = true;
+		// each part on its own, so one that cannot be made (no memory) never takes the others with it; r.failed reaches the menu regardless
+		try {
+			r.warnings.emplace_back("the settings files could not be read (a file system or memory failure); every value keeps its default this session");
+		} catch (...) {
+			r.warnings = {};
+		}
+		try {
+			std::error_code ec;
+			const auto      main = MainPath(a_folder, a_title);
+			const auto      custom = CustomPath(a_folder, a_title);
+			if (std::filesystem::exists(main, ec)) {
+				r.unread.push_back(main.filename().string());
+			}
+			if (std::filesystem::exists(custom, ec)) {
+				r.unread.push_back(custom.filename().string());
+			}
+		} catch (...) {
+			r.unread = {};
+		}
+		try {
+			if (r.unread.empty()) {
+				r.unread.push_back(std::string(a_title) + " - Advanced Settings.ini");
+			}
+		} catch (...) {
+			r.unread = {};
+		}
+		return r;
+	}
+
 	// what the hosts call from their game messages: anything that throws on the way (a stream, the file system, no memory) leaves every
 	// value at its default for this session and says so - in the log and, through each file there named as unread, in the menu - and
 	// writes nothing more (a_wrote still says whether the shipped file was written before the failure); only a failure to make even the
@@ -403,38 +439,7 @@ namespace AdvancedSettings
 		try {
 			return LoadFiles(a_folder, a_title, a_knobs, a_wrote);
 		} catch (...) {
-			Result r{ Defaults(a_knobs), {}, 0, false };
-			r.failed = true;
-			// the cause for the log on its own: a failure naming the files below still leaves it (with no memory at all neither can be made,
-			// nor the host's log line; r.failed still reaches the menu)
-			try {
-				r.warnings.emplace_back("the settings files could not be read (a file system or memory failure); every value keeps its default this session");
-			} catch (...) {
-				r.warnings = {};
-			}
-			// named for the menu: each file that is there (the player's file is in no download), the shipped one too when it was just
-			// written - its values were not applied this session either - or the title when neither can be named
-			try {
-				std::error_code ec;
-				const auto      main = MainPath(a_folder, a_title);
-				const auto      custom = CustomPath(a_folder, a_title);
-				if (std::filesystem::exists(main, ec)) {
-					r.unread.push_back(main.filename().string());
-				}
-				if (std::filesystem::exists(custom, ec)) {
-					r.unread.push_back(custom.filename().string());
-				}
-			} catch (...) {
-				r.unread.clear();
-			}
-			try {
-				if (r.unread.empty()) {
-					r.unread.emplace_back(a_title);
-				}
-			} catch (...) {
-				r.unread.clear();
-			}
-			return r;
+			return Failed(a_folder, a_title, a_knobs);
 		}
 	}
 }

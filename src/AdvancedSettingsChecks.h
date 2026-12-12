@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 41;
+	inline constexpr int kCount = 43;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -238,7 +238,14 @@ namespace AdvancedSettingsChecks
 		const auto mineLocked = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && mineLocked.failed && mineLocked.values == std::vector<float>(values.begin(), values.end()) && mineLocked.warnings.size() == 1);
 		ADVANCED_CHECK(mineLocked.unread == std::vector<std::string>{ custom.filename().string() } && wideFile.unread.empty());
+		// Load's answer when its read threw: the defaults, failed, the cause, each file there named
+		const auto thrown = AdvancedSettings::Failed(dir, "A Mod", kSample);
+		ADVANCED_CHECK(thrown.failed && thrown.values == defaults && thrown.warnings.size() == 1 && thrown.read == 0 &&
+					   thrown.unread == (std::vector<std::string>{ main.filename().string(), custom.filename().string() }));
 		std::filesystem::remove_all(dir, ec);
+		// ... and with no file there, the shipped file's name, as the files are named
+		const auto noFile = AdvancedSettings::Failed(dir, "A Mod", kSample);
+		ADVANCED_CHECK(noFile.failed && noFile.unread == std::vector<std::string>{ main.filename().string() });
 		ADVANCED_CHECK(!ec);
 	}
 

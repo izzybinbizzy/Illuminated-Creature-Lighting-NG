@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -177,9 +178,11 @@ namespace AdvancedSettings
 		r.values.resize(a_knobs.size());
 		std::map<std::string, std::size_t>              index;
 		std::map<std::string, std::vector<std::size_t>> byKey;
+		std::size_t                                     longest = 0;  // the longest declared section name: a longer one is never looked up
 		for (std::size_t i = 0; i < a_knobs.size(); ++i) {
 			index.emplace(Detail::Lower(a_knobs[i].section) + "|" + Detail::Lower(a_knobs[i].key), i);
 			byKey[Detail::Lower(a_knobs[i].key)].push_back(i);
+			longest = std::max(longest, a_knobs[i].section.size());
 		}
 		// the whole stream first, then its text as SettingsFile judges it: UTF-16 (Notepad's "Unicode") is turned into UTF-8 and read like
 		// any file, at any size; a read that breaks off, bytes that are no text or a lack of memory fail the file, so it is never written over
@@ -233,6 +236,8 @@ namespace AdvancedSettings
 				r.warnings.emplace_back("more lines are not settings and are not named here");
 			}
 		};
+		// a heading with no closing ] ends the section before it: its lines are passed over until the next heading
+		bool             lost = false;
 		std::string_view rest = judged.text;
 		if (rest.starts_with("\xEF\xBB\xBF")) {
 			rest.remove_prefix(3);
@@ -248,6 +253,19 @@ namespace AdvancedSettings
 			if (t.front() == '[' && t.back() == ']') {
 				shownSection = std::string(Detail::Trim(t.substr(1, t.size() - 2)));
 				section = Detail::Lower(shownSection);
+				lost = false;
+				continue;
+			}
+			if (t.front() == '[') {
+				if (room()) {
+					warn(std::format("\"{}\" is a heading with no closing ]; the lines under it are passed over until the next heading", Detail::Quoted(t)));
+				}
+				lost = true;
+				r.complete = false;
+				continue;
+			}
+			if (lost) {
+				r.complete = false;
 				continue;
 			}
 			const auto eq = t.find('=');
@@ -262,7 +280,8 @@ namespace AdvancedSettings
 			const auto  value = Detail::Trim(t.substr(eq + 1));
 			const auto  lowKey = Detail::Lower(key);
 			std::size_t i = 0;
-			if (const auto it = index.find(section + "|" + lowKey); it != index.end()) {
+			const auto  it = section.size() <= longest ? index.find(section + "|" + lowKey) : index.end();
+			if (it != index.end()) {
 				i = it->second;
 			} else if (const auto moved = byKey.find(lowKey); moved != byKey.end() && moved->second.size() == 1) {
 				i = moved->second.front();
@@ -280,11 +299,24 @@ namespace AdvancedSettings
 			const auto& k = a_knobs[i];
 			if (seen[i]) {
 				warn(std::format("[{}] {} is written twice; the first stays", k.section, k.key));
+				r.complete = false;
 				continue;
 			}
 			seen[i] = true;
 			float v = 0.0f;
-			const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
+			auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
+			// a number past the float range is held at the nearest limit, a tiny one is 0 (the file's notes: out of range is clamped)
+			if (ec == std::errc::result_out_of_range && end == value.data() + value.size()) {
+				double          d = 0.0;
+				const auto      wide = std::from_chars(value.data(), value.data() + value.size(), d);
+				const bool      tiny = wide.ec == std::errc::result_out_of_range ? value.find_first_of("eE") != std::string_view::npos &&
+				                                                                       value.find('-', value.find_first_of("eE")) != std::string_view::npos :
+				                                                                   std::abs(d) < 1.0;
+				const bool      below = !value.empty() && value.front() == '-';
+				constexpr float kMost = std::numeric_limits<float>::max();
+				v = tiny ? 0.0f : (below ? -kMost : kMost);
+				ec = std::errc{};
+			}
 			if (value.empty() || ec != std::errc{} || end != value.data() + value.size() || !std::isfinite(v)) {
 				if (room()) {
 					warn(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, Detail::Quoted(value), Detail::Shown(r.values[i], k.whole)));
@@ -372,19 +404,24 @@ namespace AdvancedSettings
 				return;
 			}
 			// a folder or anything else in the file's place is there but no file to read
-			const bool    file = !look && std::filesystem::is_regular_file(a_path, look);
-			std::ifstream in;
-			if (file && !look) {
-				in.open(a_path, std::ios::binary);
-			}
-			if (!file || look || !in) {
+			const bool file = !look && std::filesystem::is_regular_file(a_path, look);
+			// read whole through SettingsFile, where a read error is told from the file's end: a failed read is never parsed as a prefix
+			const auto whole = file && !look ? SettingsFile::Whole(a_path) : SettingsFile::Read{};
+			if (!file || look || whole.state == SettingsFile::State::kAbsent || whole.state == SettingsFile::State::kUnreadable) {
 				a_into.warnings.push_back(std::format("{} could not be read; it is left as it is", a_path.filename().string()));
 				a_into.complete = false;
 				a_into.failed = true;
 				a_into.unread.push_back(a_path.filename().string());
 				return;
 			}
-			auto got = Read(in, a_knobs, a_into.values);
+			std::istringstream in(whole.text);
+			auto               got = Read(in, a_knobs, a_into.values);
+			// the text Whole hands on is already turned to UTF-8: a damaged file's verdict is Whole's, and it keeps the file unwritten
+			if (whole.Damaged() && !got.damaged) {
+				got.damaged = true;
+				got.warnings.push_back(std::string(whole.why) +
+									   "; its values are read, and it is not written over this session - save it again as UTF-8 text to clear this");
+			}
 			for (auto& w : got.warnings) {
 				a_into.warnings.push_back(a_path.filename().string() + ": " + w);
 			}
@@ -403,14 +440,9 @@ namespace AdvancedSettings
 		if (!r.complete && !r.failed && !r.damaged) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
-			auto tmp = main;
-			tmp += ".tmp";
-			if (const int cause = SettingsFile::WriteText(tmp, Text(a_title, a_knobs, r.values), false); cause != 0) {
+			// WriteText stages its own file of this call's alone and moves it over the old one: no shared name of ours in between
+			if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values), false); cause != 0) {
 				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
-				std::filesystem::remove(tmp, ec);
-			} else if (std::filesystem::rename(tmp, main, ec); ec) {
-				r.warnings.push_back(std::format("{} could not be replaced ({})", main.string(), ec.message()));
-				std::filesystem::remove(tmp, ec);
 			} else {
 				a_wrote = true;
 			}

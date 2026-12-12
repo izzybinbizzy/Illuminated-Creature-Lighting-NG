@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 43;
+	inline constexpr int kCount = 44;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -147,6 +147,13 @@ namespace AdvancedSettingsChecks
 			std::istream        in(&broken);
 			const auto          r = AdvancedSettings::Read(in, kSample);
 			ADVANCED_CHECK(r.failed && !r.complete && r.values == defaults && !r.warnings.empty());
+		}
+		// the same after a whole first chunk (Count=3 in it): a read that breaks later still fails the file, and nothing of it is used
+		{
+			Detail::BreaksAfter broken("[Lights]\nCount=3\n" + std::string(20000, ';') + "\n");
+			std::istream        in(&broken);
+			const auto          r = AdvancedSettings::Read(in, kSample);
+			ADVANCED_CHECK(r.failed && r.read == 0 && r.values == defaults);
 		}
 		// a line of any length is read (no cap hides a file); a file of nonsense names at most kMostWarnings and one more
 		const auto longLine = ReadText("[Lights]\nCount=" + std::string(5000, '0') + "7\n");

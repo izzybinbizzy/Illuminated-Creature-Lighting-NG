@@ -182,6 +182,10 @@ namespace AdvancedSettings
 			for (;;) {
 				a_in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
 				if (const auto got = a_in.gcount(); got > 0) {
+					// an advanced settings file is kilobytes: past 16 MiB the read stops before the bytes grow further
+					if (bytes.size() + static_cast<std::size_t>(got) > (std::size_t{ 16 } << 20)) {
+						return fail("is larger than 16 MB, which no settings file is");
+					}
 					bytes.append(chunk.data(), static_cast<std::size_t>(got));
 				}
 				if (!a_in) {

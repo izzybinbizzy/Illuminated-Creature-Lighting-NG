@@ -52,7 +52,7 @@ namespace StreamRows
 		bool (*lightLimitFix)(){ nullptr };                               // Light Limit Fix reads every light's words
 		bool (*oldCarrier)(const char* a_module, RE::FormID){ nullptr };  // an older plugin with no export still draws this beam
 		float (*strength)(std::uint32_t){ nullptr };                      // a row's own strength by its recipe's strengthKey, 1 = as made
-		bool (*rowShadow)(){ nullptr };                                   // one light of a row casts its shadow, laid mid-row (two rows at most)
+		bool (*rowShadow)(){ nullptr };                                   // one light of a row casts its shadow, laid mid-row (two rows at most per carrier)
 	};
 
 	void                           Install(const Host& a_host);                           // data load, once, before Claim: the Load3D / Release3D hooks on bolts, flames and cones

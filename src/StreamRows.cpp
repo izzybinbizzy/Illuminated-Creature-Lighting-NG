@@ -119,6 +119,7 @@ namespace StreamRows
 		// the row-shadow seats should be looked at again (SeatRows on the next awake frame): a seat freed, a row came out of its rest or
 		// went into it, the host's switch moved
 		std::atomic<bool> gSeatsMoved{ false };
+		std::atomic<bool> gSeatRetry{ false };  // a shadow light the scene refused: asked again on the next frame (kSeatTries)
 		// a row let its lights go since the last awake frame: a short row is topped up, and a cap-parked projectile tried again, only then
 		std::atomic<bool> gRoomFreed{ false };
 		// the switches moved (Refresh): the rows a switch held back are tried once on the next frame, whether or not room was freed
@@ -410,9 +411,10 @@ namespace StreamRows
 			return a_fired;
 		}
 
-		// every row spread over its length, strength and reach laid again for that length (BeamRow::Lay), once a frame. Main thread,
+		// every row spread over its length, strength and reach laid again for that length (BeamRow::Lay), once a frame (a_frame: the frame's
+		// own pass, the only one that counts a row's settled frames; a row hung or topped up is laid out at once too). Main thread,
 		// gLiveLock held by the caller.
-		void MoveRows()
+		void MoveRows(bool a_frame = false)
 		{
 			const bool  isl = InverseSquare();
 			const float rowBright = BrightnessNow(), bright = rowBright * RowStrengthFor(LightingNow()), reachPct = ReachNow();
@@ -441,7 +443,11 @@ namespace StreamRows
 				}
 				// nothing drawn, no one casting it, or no spot at all (a row with no reach): the row rests dark
 				const bool rests = stopped || row.empty();
-				live.steady = rests == live.resting ? live.steady + 1 : 0;
+				if (rests != live.resting) {
+					live.steady = 0;
+				} else if (a_frame) {
+					++live.steady;
+				}
 				live.resting = rests;
 				// a row dark for a while gives its shadow seat back and one lit for a while may take one (SeatRows, outside this pass); with
 				// no row shadow from the host and no seat held, nothing is asked
@@ -672,8 +678,9 @@ namespace StreamRows
 		// the row-shadow seats given out again (a seat freed, a row settled lit or dark, the host's switch moved). A row that settled dark, or
 		// every row once the host's switch is off, lets its shadow light go at once - the row is one light short until the top-up hangs a
 		// plain one in its place; each row settled lit without one then takes a free seat by swapping one of its lights for a shadow light,
-		// so its count and layout stay as they are. A swap the scene refuses is asked again on the next frames, kSeatTries times. Main thread.
-		void SeatRows()
+		// so its count and layout stay as they are. A swap the scene refuses is asked again on the next frames, kSeatTries times, and again
+		// at every seat event that is not its own retry (a_event). Main thread.
+		void SeatRows(bool a_event)
 		{
 			auto* scene = LightKit::Scene();
 			if (!scene) {
@@ -687,6 +694,9 @@ namespace StreamRows
 			{
 				std::lock_guard l{ gLiveLock };
 				for (auto& [root, live] : gLive) {
+					if (a_event) {
+						live.seatTries = 0;
+					}
 					if (live.shadow == kNoShadow || (on && !live.seatRest)) {
 						continue;
 					}
@@ -695,7 +705,8 @@ namespace StreamRows
 						live.lights.erase(live.lights.begin() + static_cast<std::ptrdiff_t>(live.shadow));
 						gRowLights -= (std::min)(gRowLights, std::size_t{ 1 });
 						gShort = true;
-						gMakeFailed.store(true, std::memory_order_relaxed);  // the top-up hangs its plain light next frame
+						// a light's room freed: the top-up hangs its plain light next frame, and a row the cap parked is tried again
+						gRoomFreed.store(true, std::memory_order_relaxed);
 					}
 					live.shadow = kNoShadow;
 					gRowShadows -= (std::min)(gRowShadows, std::size_t{ 1 });
@@ -726,7 +737,7 @@ namespace StreamRows
 				}
 			}
 			if (retry) {
-				gSeatsMoved.store(true, std::memory_order_relaxed);
+				gSeatRetry.store(true, std::memory_order_relaxed);
 			}
 		}
 
@@ -1090,7 +1101,10 @@ namespace StreamRows
 		}
 		// the row-shadow seats, only when one moved: a frame with none looks at no row for it
 		if (gSeatsMoved.exchange(false, std::memory_order_relaxed)) {
-			SeatRows();
+			gSeatRetry.store(false, std::memory_order_relaxed);
+			SeatRows(true);
+		} else if (gSeatRetry.exchange(false, std::memory_order_relaxed)) {
+			SeatRows(false);
 		}
 		std::erase_if(gCloudWait, [](CloudWait& a_w) {
 			auto* root = a_w.ref ? a_w.ref->Get3D() : nullptr;
@@ -1108,7 +1122,7 @@ namespace StreamRows
 				SweepGone(LightKit::Scene());
 			}
 			if (gRowLights) {
-				MoveRows();  // every row follows its real length this frame
+				MoveRows(true);  // every row follows its real length this frame
 			}
 			if (gToHang.empty()) {
 				if (gLive.empty() && gLetGo.empty() && !gParked.KeepsAwake() && gCloudWait.empty() && gClouds.empty() &&

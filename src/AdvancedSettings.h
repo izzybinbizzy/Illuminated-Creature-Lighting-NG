@@ -65,6 +65,8 @@ namespace AdvancedSettings
 
 	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
 	inline constexpr std::size_t kMostWarnings = 64;
+	// the most letters of a name or value a warning quotes from the file (a 15 MB section name is no name to quote 64 times)
+	inline constexpr std::size_t kMostQuoted = 64;
 
 	namespace Detail
 	{
@@ -111,9 +113,19 @@ namespace AdvancedSettings
 
 		// a key that is no setting, named; with the setting it is most likely a misspelling of (a few letters off, the nearer section first)
 		// when exactly one is nearest
+		// a text quoted from the file, cut to kMostQuoted letters
+		[[nodiscard]] inline std::string Quoted(std::string_view a_text)
+		{
+			return a_text.size() <= kMostQuoted ? std::string(a_text) : std::string(a_text.substr(0, kMostQuoted)) + "...";
+		}
+
 		[[nodiscard]] inline std::string NoSetting(std::string_view a_shownSection, std::string_view a_section, std::string_view a_key,
 			std::span<const Knob> a_knobs)
 		{
+			// a misspelling is a short name: a key or section past kMostQuoted letters gets no search, whose cost grows with both lengths
+			if (a_key.size() > kMostQuoted || a_section.size() > kMostQuoted) {
+				return std::format("[{}] {} is no setting; it is left out", Quoted(a_shownSection), Quoted(a_key));
+			}
 			const auto  key = Lower(a_key);
 			std::size_t limit = 1;  // the letters a misspelling may be off by: more for a longer key
 			if (key.size() >= 9) {
@@ -125,10 +137,11 @@ namespace AdvancedSettings
 			std::pair   bestScore{ limit + 1, std::size_t{ 0 } };
 			bool        tie = false;
 			for (const auto& k : a_knobs) {
-				const std::pair score{ Distance(key, Lower(k.key)), Distance(a_section, Lower(k.section)) };
-				if (score.first > limit) {
+				const auto keyOff = Distance(key, Lower(k.key));
+				if (keyOff > limit) {
 					continue;
 				}
+				const std::pair score{ keyOff, Distance(a_section, Lower(k.section)) };
 				if (!best || score < bestScore) {
 					best = &k;
 					bestScore = score;
@@ -210,7 +223,9 @@ namespace AdvancedSettings
 		}
 		std::vector<bool> seen(a_knobs.size(), false);
 		std::string       section, shownSection;
-		// past kMostWarnings lines one more says the rest are not named, so a file of nonsense cannot grow the list without end
+		// past kMostWarnings lines one more says the rest are not named, so a file of nonsense cannot grow the list without end; once
+		// full, no warning is even made (room)
+		const auto room = [&r]() { return r.warnings.size() <= kMostWarnings; };
 		const auto warn = [&](std::string a_text) {
 			if (r.warnings.size() < kMostWarnings) {
 				r.warnings.push_back(std::move(a_text));
@@ -237,7 +252,9 @@ namespace AdvancedSettings
 			}
 			const auto eq = t.find('=');
 			if (eq == std::string_view::npos) {
-				warn(std::format("[{}] \"{}\" is no setting (no =)", shownSection, t));
+				if (room()) {
+					warn(std::format("[{}] \"{}\" is no setting (no =)", Detail::Quoted(shownSection), Detail::Quoted(t)));
+				}
 				r.complete = false;
 				continue;
 			}
@@ -249,10 +266,14 @@ namespace AdvancedSettings
 				i = it->second;
 			} else if (const auto moved = byKey.find(lowKey); moved != byKey.end() && moved->second.size() == 1) {
 				i = moved->second.front();
-				warn(std::format("[{}] {} is read as [{}] {}", shownSection, key, a_knobs[i].section, a_knobs[i].key));
+				if (room()) {
+					warn(std::format("[{}] {} is read as [{}] {}", Detail::Quoted(shownSection), Detail::Quoted(key), a_knobs[i].section, a_knobs[i].key));
+				}
 				r.complete = false;
 			} else {
-				warn(Detail::NoSetting(shownSection, section, key, a_knobs));
+				if (room()) {
+					warn(Detail::NoSetting(shownSection, section, key, a_knobs));
+				}
 				r.complete = false;
 				continue;
 			}
@@ -265,14 +286,19 @@ namespace AdvancedSettings
 			float v = 0.0f;
 			const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
 			if (value.empty() || ec != std::errc{} || end != value.data() + value.size() || !std::isfinite(v)) {
-				warn(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, value, Detail::Shown(r.values[i], k.whole)));
+				if (room()) {
+					warn(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, Detail::Quoted(value), Detail::Shown(r.values[i], k.whole)));
+				}
 				continue;
 			}
 			if (k.whole) {
 				v = std::round(v);
 			}
 			if (v < k.lo || v > k.hi) {
-				warn(std::format("[{}] {}={} is outside {} to {}; clamped", k.section, k.key, value, Detail::Shown(k.lo, k.whole), Detail::Shown(k.hi, k.whole)));
+				if (room()) {
+					warn(std::format("[{}] {}={} is outside {} to {}; clamped", k.section, k.key, Detail::Quoted(value), Detail::Shown(k.lo, k.whole),
+						Detail::Shown(k.hi, k.whole)));
+				}
 				v = std::clamp(v, k.lo, k.hi);
 			}
 			r.values[i] = v;

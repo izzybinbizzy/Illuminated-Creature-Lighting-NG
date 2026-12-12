@@ -679,11 +679,8 @@ namespace StreamRows
 			}
 		}
 
-		// the row-shadow seats given out again (a seat freed, a row settled lit or dark, the host's switch moved). A row that settled dark, or
-		// every row once the host's switch is off, lets its shadow light go at once - the row is one light short until the top-up hangs a
-		// plain one in its place; each row settled lit without one then takes a free seat by swapping one of its lights for a shadow light,
-		// so its count and layout stay as they are. A swap the scene refuses is asked again on the next frames, kSeatTries times, and again
-		// at every seat event that is not its own retry (a_event). Main thread.
+		// the row-shadow seats given out again by swapping one light of a row in place, so its count and layout stay as they are: a row
+		// settled dark (or every row, the switch off) gives its seat back, a row settled lit takes a free one. Main thread.
 		void SeatRows(bool a_event)
 		{
 			auto* scene = LightKit::Scene();

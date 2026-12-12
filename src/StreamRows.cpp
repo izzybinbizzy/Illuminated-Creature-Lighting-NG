@@ -109,9 +109,8 @@ namespace StreamRows
 			Fired                                   fired;                // the staff that fired it (KeepFired)
 			std::size_t                             shadow{ kNoShadow };  // which of its lights casts the row's shadow (MoveRows lays it mid-row)
 			bool                                    resting{ false };     // MoveRows: the row rests dark (no length, or no one casting it)
-			// the rest state the seats go by: it follows `resting` only once that has held kSeatSettle seconds of the game's frames, so a row
-			// that flickers between lit and dark never trades its shadow light back and forth; a new row counts as resting until it has been
-			// lit that long
+			// the rest state the seats go by: lit at the row's first lit pass, dark only once `resting` has held kSeatSettle seconds of the
+			// game's frames, so a row that blinks dark never trades its shadow light back and forth
 			bool          seatRest{ true };
 			float         steady{ 0.0f };
 			std::uint32_t seatTries{ 0 };  // shadow lights the scene refused this row since its seat state last moved
@@ -453,9 +452,11 @@ namespace StreamRows
 					live.steady += frameSeconds;
 				}
 				live.resting = rests;
-				// a row dark for a while gives its shadow seat back and one lit for a while may take one (SeatRows, outside this pass); with
-				// no row shadow from the host and no seat held, nothing is asked
-				if (held < kSeatSettle && live.steady >= kSeatSettle && rests != live.seatRest) {
+				// a lit row asks for a seat at once (a bolt may live less than the settle); one dark kSeatSettle seconds gives it back, so a
+				// row that blinks dark keeps its shadow light (SeatRows, outside this pass; nothing asked with no row shadow and no seat)
+				const bool lit = !rests && live.seatRest;
+				const bool settledDark = rests && !live.seatRest && held < kSeatSettle && live.steady >= kSeatSettle;
+				if (lit || settledDark) {
 					live.seatRest = rests;
 					live.seatTries = 0;
 					if (live.shadow != kNoShadow || RowShadowOn()) {
@@ -656,10 +657,14 @@ namespace StreamRows
 		}
 
 		// one row light, dark until MoveRows lays it out, hung under a_root and registered (a shadow light when asked); nullptr when it could
-		// not be made or the scene refused it. Main thread.
-		RE::BSLight* HangRowLight(RE::NiNode* a_root, RE::ShadowSceneNode* a_scene, const RE::NiColor& a_color, bool a_isl, bool a_shadow)
+		// not be made (a_made false: the loops stop there, as no later one would be) or the scene refused it. Main thread.
+		RE::BSLight* HangRowLight(RE::NiNode* a_root, RE::ShadowSceneNode* a_scene, const RE::NiColor& a_color, bool a_isl, bool a_shadow,
+			bool* a_made = nullptr)
 		{
 			auto* light = LightKit::CloneLight();  // ReLight's master-and-clone (LightKit.h)
+			if (a_made) {
+				*a_made = light != nullptr;
+			}
 			if (!light) {
 				return nullptr;
 			}
@@ -793,9 +798,12 @@ namespace StreamRows
 			const bool                              isl = InverseSquare();
 			std::vector<RE::NiPointer<RE::BSLight>> made;
 			for (std::size_t i = 0; i < n; ++i) {
-				// plain lights: the row takes a shadow seat once it has been lit a while (SeatRows)
-				if (auto* bs = HangRowLight(a_root, scene, a_rec.color, isl, false)) {
+				// plain lights: the row takes a shadow seat once it is lit (SeatRows)
+				bool cloned = true;
+				if (auto* bs = HangRowLight(a_root, scene, a_rec.color, isl, false, &cloned)) {
 					made.emplace_back(bs);
+				} else if (!cloned) {
+					break;
 				}
 			}
 			static std::size_t told = 0;
@@ -860,8 +868,11 @@ namespace StreamRows
 				std::vector<RE::NiPointer<RE::BSLight>> made;
 				for (std::size_t i = 0; i < s.missing; ++i) {
 					// plain lights: a row's shadow seat is SeatRows' to give
-					if (auto* bs = HangRowLight(s.node, scene, rec->second.color, isl, false)) {
+					bool cloned = true;
+					if (auto* bs = HangRowLight(s.node, scene, rec->second.color, isl, false, &cloned)) {
 						made.emplace_back(bs);
+					} else if (!cloned) {
+						break;
 					}
 				}
 				std::lock_guard l{ gLiveLock };

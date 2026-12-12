@@ -642,7 +642,9 @@ namespace StreamRows
 				}
 				return;
 			}
-			const bool                              isl = InverseSquare();
+			const bool isl = InverseSquare();
+			// one light stands for the row's shadow; the lighting's own shadow system schedules it like any shadow light
+			const bool                              shadow = gHost.rowShadow && gHost.rowShadow();
 			std::vector<RE::NiPointer<RE::BSLight>> made;
 			for (std::size_t i = 0; i < n; ++i) {
 				auto* light = LightKit::CloneLight();  // ReLight's master-and-clone (LightKit.h)
@@ -653,7 +655,7 @@ namespace StreamRows
 				Dress(light, a_rec.color, 0.0f, 1.0f, isl);  // dark until MoveRows lays it out this frame
 				light->local.translate = {};
 				light->local.scale = 1.0f;
-				if (auto* bs = LightKit::Hang(a_root, light, scene, 2.0f)) {
+				if (auto* bs = LightKit::Hang(a_root, light, scene, 2.0f, true, shadow && i == n / 2)) {
 					made.emplace_back(bs);
 				}
 			}

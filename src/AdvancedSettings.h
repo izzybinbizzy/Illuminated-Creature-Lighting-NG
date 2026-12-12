@@ -403,11 +403,12 @@ namespace AdvancedSettings
 		try {
 			return LoadFiles(a_folder, a_title, a_knobs, a_wrote);
 		} catch (...) {
-			Result r{ Defaults(a_knobs), { "the settings files could not be read (a file system or memory failure); every value keeps its default this session" }, 0, false };
+			Result r{ Defaults(a_knobs), {}, 0, false };
 			r.failed = true;
 			// named for the menu: each file that is there (the player's file is in no download), the shipped one too when it was just
 			// written - its values were not applied this session either - or the title when neither can be named
 			try {
+				r.warnings.emplace_back("the settings files could not be read (a file system or memory failure); every value keeps its default this session");
 				std::error_code ec;
 				const auto      main = MainPath(a_folder, a_title);
 				const auto      custom = CustomPath(a_folder, a_title);
@@ -420,8 +421,12 @@ namespace AdvancedSettings
 			} catch (...) {
 				r.unread.clear();
 			}
-			if (r.unread.empty()) {
-				r.unread.emplace_back(a_title);
+			try {
+				if (r.unread.empty()) {
+					r.unread.emplace_back(a_title);
+				}
+			} catch (...) {
+				r.unread.clear();
 			}
 			return r;
 		}

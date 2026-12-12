@@ -236,6 +236,13 @@ namespace Plugin
 				if (made && gAnyCreatureOff) {
 					Guarded("a switched-off creature's spell light", [&]() { CullMade(made, a_light, a_ref); });
 				}
+				// only site 0 is a Light effect's own call (the Signatures row 34381 +0xE2): the others make casting and projectile lights,
+				// which another mod's lights never are, so they note nothing
+				if constexpr (N == 0) {
+					if (made) {
+						NoteLightMade(a_ref);
+					}
+				}
 				return made;
 			}
 			static inline REL::Relocation<MakeLightFn> func;
@@ -258,18 +265,38 @@ namespace Plugin
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// the six call sites, at data load (after every plugin loaded): the Address Library's places on SE and AE; a site whose call is not
-		// there (another plugin rewrote it) is left alone. None in VR, where this plugin has no trampoline
+		// the six call sites, at data load (after every plugin loaded): the Address Library's places on the three SE / AE builds read; a site
+		// whose call is not there (another plugin rewrote it) is left alone. None in VR, where this plugin has no trampoline
 		void InstallSwitchSites()
 		{
 			if (REL::Module::IsVR()) {
 				SKSE::log::info("creature switches: VR - a switched-off creature's casting lights, bolts and bursts keep their light");
 				return;
 			}
-			auto& trampoline = SKSE::GetTrampoline();
-			if (trampoline.free_size() < kSpellSiteBytes) {
+			// a call at a fixed offset inside a function is right only on the builds whose function was read (the plugin framework section
+			// 2): checked before any id is looked up, so a build the Address Library lacks an id for never stops at one either
+			if (!SitesRead()) {
+				SKSE::log::info(
+					"creature switches: game version {} - its spell-light calls were not read, so a switched-off creature's casting lights, bolts and "
+					"bursts keep their light and a lit ability is looked at for a few frames",
+					REL::Module::get().version().string());
+				if (gReLightRuns) {
+					SKSE::log::info(
+						"creature spells: RE::Light runs - our casting and projectile lights are made by nothing of ours here: those "
+						"records keep their own light");
+				}
+				return;
+			}
+			auto&             trampoline = SKSE::GetTrampoline();
+			const std::size_t need = REL::Module::IsAE() ? kSpellSiteBytes : kSpellSiteBytes - kAeOnlySpellSiteBytes;
+			if (trampoline.free_size() < need) {
 				SKSE::log::warn("creature switches: {} of the {} trampoline bytes free; a switched-off creature's spells keep their light", trampoline.free_size(),
-					kSpellSiteBytes);
+					need);
+				if (gReLightRuns) {
+					SKSE::log::info(
+						"creature spells: RE::Light runs - our casting and projectile lights are made by nothing of ours here: those "
+						"records keep their own light");
+				}
 				return;
 			}
 			std::size_t hooked = 0, wanted = 0;
@@ -284,7 +311,11 @@ namespace Plugin
 				++hooked;
 			};
 			using Site = REL::Relocation<std::uintptr_t>;
-			wrap(Site{ RELOCATION_ID(33603, 34381), REL::VariantOffset(0xAC, 0xE2, 0xAC) }.address(), LightSite<0>::func, LightSite<0>::thunk, "a casting light's call");
+			// a Light effect makes its light at this call (the Signatures row 34381; its twin 34379 is reached by nothing - its row): a lit
+			// ability's light is noted from it, so the one look a note gives (TheirsAnnounced) is trusted. IsCallAt checks a call is there,
+			// not its target: the version table above is what makes each offset right
+			wrap(Site{ RELOCATION_ID(33603, 34381), REL::VariantOffset(0xAC, 0xE2, 0xAC) }.address(), LightSite<0>::func, LightSite<0>::thunk, "a Light effect's light call");
+			gLightSiteHooked = hooked == 1;
 			wrap(Site{ RELOCATION_ID(33391, 34151), REL::VariantOffset(0x86, 0xCD, 0x86) }.address(), LightSite<1>::func, LightSite<1>::thunk, "a casting light's second call");
 			wrap(Site{ RELOCATION_ID(42965, 44222), REL::VariantOffset(0x58, 0x36D, 0x58) }.address(), LightSite<2>::func, LightSite<2>::thunk, "a projectile light's call");
 			if (REL::Module::IsAE()) {

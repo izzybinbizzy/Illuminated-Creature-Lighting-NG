@@ -81,8 +81,44 @@ namespace
 	{
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
-			LoadSettings();  // before DevBench can change one and save the rest
-			LoadAdvanced();
+			// the settings files are read inside SKSE's message: nothing that throws on the way (a stream, no memory) may leave it. Each
+			// file on its own, so a failed Settings.ini still lets the Advanced Settings be read; a failed one is never saved over this
+			// session (DevBench and the menu save through SaveSettings, which refuses an unread file). A log line that throws inside a catch
+			// would leave the message, so each is caught on its own, the unread mark taken first
+			try {
+				LoadSettings();  // before DevBench can change one and save the rest
+			} catch (const std::exception& e) {
+				const char* held = MarkSettingsUnread();
+				try {
+					SKSE::log::critical("Settings.ini could not be read: {} - {}", e.what(), held);
+				} catch (...) {
+				}
+				LogSettingsCause();
+			} catch (...) {
+				const char* held = MarkSettingsUnread();
+				try {
+					SKSE::log::critical("Settings.ini could not be read - {}", held);
+				} catch (...) {
+				}
+				LogSettingsCause();
+			}
+			try {
+				LoadAdvanced();
+			} catch (const std::exception& e) {
+				const char* held = MarkAdvancedUnread();
+				try {
+					SKSE::log::critical("the Advanced Settings could not be read: {} - {}", e.what(), held);
+				} catch (...) {
+				}
+				LogAdvancedCause();
+			} catch (...) {
+				const char* held = MarkAdvancedUnread();
+				try {
+					SKSE::log::critical("the Advanced Settings could not be read - {}", held);
+				} catch (...) {
+				}
+				LogAdvancedCause();
+			}
 			OfferToDevBench();
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
@@ -117,19 +153,24 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// the trampoline holds the six spell-light call sites (SpellLights.cpp; the casting art's is AE only), a splash's copy call and the
-	// store call (CreatureLights.cpp; the store is AE only) and the shared Floor Light Fix's (AE 2 x 14, 1.5.97 its drain call alone);
-	// none on VR, where none is installed - each game asks for what it writes
+	// store call (CreatureLights.cpp), the three part calls and the shared Floor Light Fix's (AE 2 x 14, 1.5.97
+	// its drain call alone); none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
+	using Plugin::kAeOnlySpellSiteBytes;
 	using Plugin::kImpactSiteBytes;
+	using Plugin::kPartSiteBytes;
 	using Plugin::kSpellSiteBytes;
 	using Plugin::kStoreSiteBytes;
-	constexpr std::size_t kAeOnlySpellSiteBytes = 14;
-	const bool            vr = REL::Module::IsVR();
-	const bool            ae = REL::Module::IsAE();
-	info.trampoline = !vr;
-	info.trampolineSize = vr ? 0 :
-	                      ae ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + FloorLightFix::kTrampolineBytes :
-	                           kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + FloorLightFix::kTrampolineBytesSE;
+	const bool vr = REL::Module::IsVR();
+	const bool ae = REL::Module::IsAE();
+	// only what this game writes: on a build whose sites were not read (Plugin::SitesRead) only SE's impact site, found from the vtable
+	const bool read = Plugin::SitesRead();
+	info.trampolineSize = vr          ? 0 :
+	                      !read && ae ? 0 :
+	                      !read       ? kImpactSiteBytes :
+	                      ae          ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
+	                                    kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE;
+	info.trampoline = info.trampolineSize > 0;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {

@@ -14,13 +14,20 @@ namespace Plugin
 	{
 		constexpr const char* kPath = "Data/SKSE/Plugins/IlluminatedCreatureLightingNG/Settings.ini";
 
-		std::mutex       gLock;
-		Anima::Settings  gS;                         // under gLock
-		std::atomic_bool gUnread{ false };           // the file is there and was not read whole: never written over this session
-		std::atomic_bool gDamaged{ false };          // held unread only for a few letters that are not UTF-8: its values are used
-		std::atomic_bool gAdvancedUnread{ false };   // set once, after gUnreadFiles: an Advanced Settings file was not read whole
-		std::atomic_bool gAdvancedDamaged{ false };  // set once: an Advanced Settings file was read with a few letters that are not UTF-8
-		std::string      gUnreadFiles;               // the files not read whole, by name, written once before gAdvancedUnread
+		std::mutex               gLock;
+		Anima::Settings          gS;                           // under gLock
+		std::atomic_bool         gUnread{ false };             // the file is there and was not read whole: never written over this session
+		std::atomic_bool         gDamaged{ false };            // held unread only for a few letters that are not UTF-8: its values are used
+		std::atomic_bool         gAdvancedUnread{ false };     // set once, after gUnreadFiles: an Advanced Settings file was not read whole
+		std::atomic_bool         gAdvancedDamaged{ false };    // an Advanced Settings file was read with a few letters that are not UTF-8 (cleared when its values go unused)
+		std::atomic_bool         gAdvancedNoneUsed{ false };   // set once at kPostLoad when no Advanced value was taken (a throw before it)
+		std::string              gUnreadFiles;                 // the files not read whole, by name, written once before gAdvancedUnread
+		std::atomic_bool         gSettingsTaken{ false };      // gS took the file's values (a failure after that leaves them read, not held)
+		std::atomic_bool         gAdvancedTaken{ false };      // gTuning took the Advanced Settings' values (likewise)
+		std::string_view         gSettingsWhy;                 // why Settings.ini was not read whole (a fixed text), kept before its values are taken
+		std::vector<std::string> gAdvancedWhy;                 // the Advanced Settings' warnings, kept before their values are taken
+		std::atomic_bool         gSettingsWhyLogged{ false };  // Settings.ini's cause reached the log on the normal path
+		std::atomic_size_t       gAdvancedWhyLogged{ 0 };      // how many of gAdvancedWhy reached the log on the normal path
 
 		// clamped in the menu's steps of 5, whoever set it - the menu or the file; under gLock
 		void Clamp(Anima::Settings& a_s)
@@ -38,8 +45,7 @@ namespace Plugin
 		if (file.Unreadable()) {
 			gUnread = true;
 			gDamaged = file.Damaged();
-			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", kPath, file.why,
-				file.Damaged() ? "its values are used" : "the defaults are used");
+			gSettingsWhy = file.why;
 		}
 		std::istringstream in(file.text);
 		Anima::Settings    read;
@@ -48,6 +54,14 @@ namespace Plugin
 			std::scoped_lock l{ gLock };
 			gS = read;
 			Clamp(gS);
+		}
+		gSettingsTaken = true;
+		// logged after the take, so a failure in the line loses the line, never the values
+		if (file.Unreadable()) {
+			// marked first: a line that throws after it was written is lost, never written twice
+			gSettingsWhyLogged = true;
+			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", kPath, file.why,
+				file.Damaged() ? "its values are used" : "the defaults are used");
 		}
 		const auto  s = SettingsNow();
 		std::string kinds;
@@ -73,19 +87,31 @@ namespace Plugin
 		bool       wrote = false;
 		const auto folder = std::filesystem::path(kPath).parent_path();
 		const auto r = AdvancedSettings::Load(folder, Anima::kAdvancedTitle, Anima::kAdvancedKnobs, wrote);
-		for (const auto& warning : r.warnings) {
-			SKSE::log::warn("advanced settings: {}", warning);
+		// a failed copy loses only the causes, never the values; kept before anything else here can throw
+		try {
+			gAdvancedWhy = r.warnings;
+		} catch (...) {
+			gAdvancedWhy.clear();
 		}
 		if (r.failed) {
 			for (const auto& file : r.unread) {
-				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + file;
+				// a read that could name no file gives the title: named as the Advanced Settings, as the menu's other branch names it
+				const auto name = file == Anima::kAdvancedTitle ? std::string(Anima::kAdvancedTitle) + " - Advanced Settings" : file;
+				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + name;
 			}
 			gAdvancedUnread.store(true, std::memory_order_release);
 		}
 		if (r.damaged) {
 			gAdvancedDamaged.store(true, std::memory_order_release);
 		}
+		// taken before the log lines, as Settings.ini's values are: a failure before here leaves every value at its default, one after
+		// only loses a log line (MarkAdvancedUnread tells the two apart)
 		Anima::gTuning = Anima::TuningOf(r.values);
+		gAdvancedTaken.store(true, std::memory_order_release);
+		for (const auto& warning : r.warnings) {
+			gAdvancedWhyLogged.fetch_add(1, std::memory_order_relaxed);
+			SKSE::log::warn("advanced settings: {}", warning);
+		}
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, Anima::kAdvancedKnobs.size(), folder.string(),
 			wrote ? "; the file was missing a value and was written whole" : "");
 		SKSE::log::info("advanced settings: {}", AdvancedSettings::Changed(Anima::kAdvancedKnobs, r.values));
@@ -93,10 +119,85 @@ namespace Plugin
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
 
+	const char* MarkSettingsUnread() noexcept
+	{
+		if (gSettingsTaken.load(std::memory_order_relaxed)) {
+			// the values were taken; only the summary lines after failed. A file that was not read whole stays held (the menu says so)
+			if (gUnread.load(std::memory_order_relaxed)) {
+				return gSettingsWhy.empty() ? "the file was not read whole before it, so it is not saved over this session (the menu says so)" :
+				                              "the file was not read whole before it, so it is not saved over this session (the log names its cause)";
+			}
+			return "its settings were read whole (only their log lines failed)";
+		}
+		// a file that is not there holds nothing to keep (a first start): saving stays open. One that cannot even be looked at counts as there
+		bool there = true;
+		try {
+			std::error_code ec;
+			there = std::filesystem::exists(kPath, ec) || ec;
+		} catch (...) {
+		}
+		// the values are not used: a damaged file's "its readable values are used" no longer holds
+		gDamaged.store(false, std::memory_order_relaxed);
+		// a file already held (it could not be read) stays held even if it is gone by now: every save this session is refused
+		if (!there && !gUnread.load(std::memory_order_relaxed)) {
+			return "every setting keeps its default this session (there is no file yet, so a save writes one)";
+		}
+		gUnread.store(true, std::memory_order_relaxed);
+		return "every setting keeps its default this session and the file is not saved over";
+	}
+
+	const char* MarkAdvancedUnread() noexcept
+	{
+		if (gAdvancedTaken.load(std::memory_order_acquire)) {
+			if (gAdvancedUnread.load(std::memory_order_acquire)) {
+				return gAdvancedWhy.empty() ? "its values were taken; a file that was not read whole is not used (the menu names it); only the log lines after failed" :
+				                              "its values were taken; a file that was not read whole is not used (the menu names it, the log its cause); only the log lines after failed";
+			}
+			return "its values were read and are used (only their log lines failed)";
+		}
+		// the values are not used: a damaged file's "its readable values are used" no longer holds, and every file is unused, not only one
+		// that failed to read - the menu names the whole Advanced Settings (AdvancedUnread)
+		gAdvancedDamaged.store(false, std::memory_order_release);
+		gAdvancedNoneUsed.store(true, std::memory_order_release);
+		return "every value keeps its default this session";
+	}
+
+	// after the critical line: the cause the warning after the take would have named, unless it already reached the log
+	void LogSettingsCause() noexcept
+	{
+		try {
+			if (gUnread.load(std::memory_order_relaxed) && !gSettingsWhy.empty() && !gSettingsWhyLogged.load(std::memory_order_relaxed)) {
+				SKSE::log::warn("settings: {} is there but {}", kPath, gSettingsWhy);
+			}
+		} catch (...) {
+		}
+	}
+
+	// after the critical line: the Advanced warnings the normal path did not reach
+	void LogAdvancedCause() noexcept
+	{
+		try {
+			for (std::size_t i = gAdvancedWhyLogged.load(std::memory_order_relaxed); i < gAdvancedWhy.size(); ++i) {
+				SKSE::log::warn("advanced settings: {}", gAdvancedWhy[i]);
+			}
+		} catch (...) {
+		}
+	}
+
 	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
-	std::string AdvancedUnread() { return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{}; }
-	bool        AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
+	std::string AdvancedUnread()
+	{
+		if (gAdvancedNoneUsed.load(std::memory_order_acquire)) {
+			auto title = std::string(Anima::kAdvancedTitle) + " - Advanced Settings";
+			// the files that failed to read are named too: the read may fail before the take does
+			// a read that could name no file names the title alone, which the title below already says
+			const bool named = gAdvancedUnread.load(std::memory_order_acquire) && !gUnreadFiles.empty() && gUnreadFiles != title;
+			return named ? gUnreadFiles + ", " + title : title;
+		}
+		return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{};
+	}
+	bool AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 
 	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SaveSettings()

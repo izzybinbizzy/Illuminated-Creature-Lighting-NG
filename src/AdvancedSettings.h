@@ -328,7 +328,7 @@ namespace AdvancedSettings
 	// both files when the game starts: the shipped file, written whole (its values kept) when it is missing or lacks a value - never when it
 	// is whole, so a file a player edited stays as it is; then the player's Custom file over it, never written. a_wrote says whether the
 	// shipped file was written; a write that fails is a warning, and the values read still hold
-	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
+	[[nodiscard]] inline Result LoadFiles(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
 	{
 		a_wrote = false;
 		const auto main = MainPath(a_folder, a_title);
@@ -392,5 +392,38 @@ namespace AdvancedSettings
 		r.complete = whole;
 		r.failed = failed || r.failed;
 		return r;
+	}
+
+	// what the hosts call from their game messages: anything that throws on the way (a stream, the file system, no memory) leaves every
+	// value at its default for this session and says so - in the log and, through each file there named as unread, in the menu - and
+	// writes nothing more (a_wrote still says whether the shipped file was written before the failure); only a failure to make even the
+	// defaults reaches the host's own guard
+	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
+	{
+		try {
+			return LoadFiles(a_folder, a_title, a_knobs, a_wrote);
+		} catch (...) {
+			Result r{ Defaults(a_knobs), { "the settings files could not be read (a file system or memory failure); every value keeps its default this session" }, 0, false };
+			r.failed = true;
+			// named for the menu: each file that is there (the player's file is in no download), the shipped one too when it was just
+			// written - its values were not applied this session either - or the title when neither can be named
+			try {
+				std::error_code ec;
+				const auto      main = MainPath(a_folder, a_title);
+				const auto      custom = CustomPath(a_folder, a_title);
+				if (std::filesystem::exists(main, ec)) {
+					r.unread.push_back(main.filename().string());
+				}
+				if (std::filesystem::exists(custom, ec)) {
+					r.unread.push_back(custom.filename().string());
+				}
+			} catch (...) {
+				r.unread.clear();
+			}
+			if (r.unread.empty()) {
+				r.unread.emplace_back(a_title);
+			}
+			return r;
+		}
 	}
 }

@@ -146,7 +146,6 @@ namespace Plugin
 			a_one = {};
 		}
 
-		// the light limit is Light Limit Fix's, linear or inverse square alike
 		// lit creatures at once (the Advanced Settings file): Light Limit Fix's budget, linear or inverse square alike
 		[[nodiscard]] std::size_t Cap() { return LightLimitFix() ? Anima::gTuning.litShaders : Anima::gTuning.litPlain; }
 
@@ -968,7 +967,7 @@ namespace Plugin
 		}
 
 		// a character's 3D came or went, by its form id: the task finds the actor and its stored body. node: only a queued load's body where
-		// no store call is hooked (SE / VR), which the game stores later and announces nowhere - held until the task hangs lights on it
+		// no store call is hooked (VR, a build not read), which the game stores later and announces nowhere - held until the task hangs lights on it
 		struct Loaded
 		{
 			RE::FormID                    id{ 0 };
@@ -1009,11 +1008,22 @@ namespace Plugin
 			gArtArmed = !gArtLit.empty() || !gNoted.artOn.empty();
 		}
 
-		// another mod's lights on a creature of ours come with no word of their own: Light Placer hangs them as the body's parts attach, a
-		// lit ability's light comes at the effect's first update. So a creature that just came, or wears something new, is looked at for a
-		// few frames and then left alone. Only a stored body is walked: a body still loading may be another thread's
-		constexpr int kLooksWaiting = 120;  // while its body is not stored yet, about two seconds
-		constexpr int kLooksStored = 12;    // once it is
+		// another mod's lights on a creature of ours come at three game calls: Light Placer hangs a body's lights inside the call that adds
+		// a part's addon nodes (PartAdded) and an art's in the effect's Init (ArtInit), and a lit ability's light is made by the Light
+		// effect's own call (NoteLightMade). Where those and the store call are hooked, a note is one look. Where one is missing (no call
+		// site at all on VR, none on a build whose sites were not read) a creature that just came, or wears something new, is looked at for a few
+		// frames and then left alone. Only a stored body is walked: a body still loading may be another thread's
+		constexpr int     kLooksWaiting = 120;  // while its body is not stored yet, about two seconds
+		constexpr int     kLooksStored = 12;    // once it is
+		std::atomic<bool> gPartsHooked{ false };
+		std::atomic<bool> gWatchAbility{ false };
+
+		// every light another mod can hang on a creature here is announced by a hooked call: one look per note is enough
+		[[nodiscard]] bool TheirsAnnounced()
+		{
+			const bool bodies = !gWatchTheirArt || (gPartsHooked.load(std::memory_order_relaxed) && gStoreHooked.load(std::memory_order_relaxed));
+			return bodies && (!gWatchAbility.load(std::memory_order_relaxed) || gLightSiteHooked.load(std::memory_order_relaxed));
+		}
 
 		struct Looking
 		{
@@ -1066,7 +1076,7 @@ namespace Plugin
 
 		void LookAt(RE::FormID a_id)
 		{
-			gLooking.insert_or_assign(a_id, Looking{});
+			gLooking.insert_or_assign(a_id, Looking{ .left = TheirsAnnounced() ? 1 : kLooksWaiting, .stored = 0 });
 		}
 
 		// every creature around her, after a load or a loading screen: those that came with it sent nothing of their own
@@ -1274,7 +1284,7 @@ namespace Plugin
 				auto* node = func(a_this, a_background);
 				// a queued load's body is noted at its store, on any thread, where that call is hooked (StoreEvent): nothing here then.
 				// A load that is not queued is stored before the task runs, so its note carries only the id; a queued one where no store
-				// call is hooked (SE / VR) carries its body, and not while a save loads (the post-load look round takes it from its store)
+				// call is hooked (VR, a build not read) carries its body, and not while a save loads (the post-load look round takes it from its store)
 				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
 				const bool carry = a_background && !hooked;
 				if (node && !(a_background && hooked) && !(carry && gSaveLoading.load(std::memory_order_acquire)) && CouldLight(a_this)) {
@@ -1293,11 +1303,12 @@ namespace Plugin
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// every 3D a reference is given passes Store3D's (19730) call into its loaded event at +0x106 (19731), whichever of Store3D's ten
+		// every 3D a reference is given passes Store3D's (19730, 1.5.97 19303) call into its loaded event at +0x106 (19731 / 19304), whichever of Store3D's ten
 		// callers stored it - a placed creature's queued load passes neither task call (13005 +0x24, 13015 +0xBD). A creature is noted on
 		// any thread by its id alone after the game's call (Load3D's way for a load that is not queued), never off the main thread while a
-		// save loads; a row's object the same way. Each thread's count reads in devbench. 19731 reads no third or fourth register and
-		// Store3D uses no return (read in the exe). Every reference passes here, statics too, so the table reads that rule one out come
+		// save loads; a row's object the same way. Each thread's count reads in devbench. The event reads no third or fourth register and
+		// Store3D never reads its return: the next instruction is another call (read in all three exes). Every reference passes here,
+		// statics too, so the table reads that rule one out come
 		// first; the notes themselves are guarded
 		struct StoreEvent
 		{
@@ -1407,6 +1418,33 @@ namespace Plugin
 					});
 				}
 				return started;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// a creature of ours that another mod may have just lit, by its id alone (any thread): one look on the main thread
+		void NoteTheirs(RE::TESObjectREFR* a_ref)
+		{
+			auto* actor = a_ref->As<RE::Actor>();
+			if (actor && CouldLight(actor)) {
+				const auto id = actor->GetFormID();
+				Note([id]() { gNoted.art.push_back(id); });
+			}
+		}
+
+		// a worn part's addon nodes added: Light Placer hung that part's lights inside the call, at its entry, so they are there when it
+		// returns whichever plugin's hook went in first. The call returns nothing and no caller reads a result (the Signatures row 15704).
+		// Every character's every part passes here, on a loader thread for a queued load: with no other mod's file to answer, one read
+		template <std::size_t N>
+		struct PartAdded
+		{
+			static void thunk(RE::NiAVObject* a_cloned, RE::NiAVObject* a_node, std::int32_t a_slot, RE::TESObjectREFR* a_ref,
+				RE::BSTSmartPointer<RE::BipedAnim>& a_biped)
+			{
+				func(a_cloned, a_node, a_slot, a_ref, a_biped);
+				if (gWatchTheirArt && a_ref) {
+					Guarded("a body part added", [a_ref]() { NoteTheirs(a_ref); });
+				}
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -1552,6 +1590,10 @@ namespace Plugin
 			// AE: the place read in the exe by its Address Library id (30074 +0xAA), taken only when the code there still has that shape - a
 			// byte scan could take an operand byte for a call
 			if (REL::Module::IsAE()) {
+				// the id only on the builds read: one the Address Library lacks would stop the game
+				if (!SitesRead()) {
+					return 0;
+				}
 				const REL::Relocation<std::uintptr_t> check{ REL::ID(30074) };
 				const auto                            site = CallBeforeNameClear(check.address() + 0xAA, 13);
 				return site == check.address() + 0xAA ? site : 0;
@@ -1737,6 +1779,14 @@ namespace Plugin
 				SKSE::log::info("impact rows: VR - a splash keeps no light of mine");
 				return;
 			}
+			// an AE build whose splash call was not read stands down (plugin framework section 2), and no trampoline room is asked for it
+			if (REL::Module::IsAE() && !SitesRead()) {
+				SKSE::log::info(
+					"impact rows: the splash call was read in Skyrim 1.6.1170 and 1.7.104 (AE), and this game is {}; a splash keeps "
+					"no light of mine here",
+					REL::Module::get().version().string("."));
+				return;
+			}
 			auto&      trampoline = SKSE::GetTrampoline();
 			const auto site = FindImpactCopiedSite();
 			if (!site || !LightKit::IsCallAt(site) || trampoline.free_size() < kImpactSiteBytes) {
@@ -1752,18 +1802,18 @@ namespace Plugin
 			SKSE::log::info("impact rows: a splash is lit at the call that sets its copy up (+0x{:X} in the exe)", site - REL::Module::get().base());
 		}
 
-		// Store3D's one call into its loaded event (1.6.1170: 19730 +0x106 -> 19731, the Signatures rows), checked before it is written;
-		// the Load3D hooks stop noting a queued load only when it is in. Only the build whose site was read and tested takes it, judged
-		// before any id is looked up (a missing id would stop the game); SE, VR and other AE builds keep noting a queued load at Load3D
+		// Store3D's one call into its loaded event (19730 +0x106 -> 19731; 1.5.97: 19303 +0x106 -> 19304 - the Signatures rows), checked
+		// before it is written; the Load3D hooks stop noting a queued load only when it is in. Only the builds whose site was read take
+		// it, judged before any id is looked up (a missing id would stop the game); VR and every other build note it at Load3D
 		void InstallStoreSite()
 		{
-			if (!REL::Module::IsAE() || REL::Module::get().version() != REL::Version{ 1, 6, 1170, 0 }) {
-				SKSE::log::info("bodies: noted at Load3D (the store call is read and tested on 1.6.1170 only)");
+			if (REL::Module::IsVR() || !SitesRead()) {
+				SKSE::log::info("bodies: noted at Load3D (the store call is read on 1.5.97, 1.6.1170 and 1.7.104 only)");
 				return;
 			}
 			auto&        trampoline = SKSE::GetTrampoline();
-			const auto   event = REL::Relocation<std::uintptr_t>{ REL::ID(19731) }.address();
-			const auto   site = REL::Relocation<std::uintptr_t>{ REL::ID(19730) }.address() + 0x106;
+			const auto   event = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19304, 19731) }.address();
+			const auto   site = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19303, 19730) }.address() + 0x106;
 			std::int32_t rel = 0;
 			const bool   call = LightKit::IsCallAt(site);
 			if (call) {
@@ -1779,6 +1829,81 @@ namespace Plugin
 			gStoreHooked = true;
 			SKSE::log::info("bodies: a queued load is noted at its store, on any thread (Store3D's event call, +0x{:X} in the exe)",
 				site - REL::Module::get().base());
+		}
+	}
+
+	namespace
+	{
+		// the function that adds a worn part's addon nodes and its three callers, on the builds whose sites were read (the Signatures row
+		// 15704, SE 15527): judged before any id is looked up, since an id finds a function in any build but never an offset inside it
+		struct PartSitePlan
+		{
+			std::uint64_t                                           function{ 0 };
+			std::array<std::pair<std::uint64_t, std::ptrdiff_t>, 3> sites{};
+		};
+
+		[[nodiscard]] std::optional<PartSitePlan> PartSitesRead()
+		{
+			// the shared table first (SitesRead, which the trampoline request asks too); this one keeps only each build's ids and offsets
+			if (REL::Module::IsVR() || !SitesRead()) {
+				return std::nullopt;
+			}
+			const auto version = REL::Module::get().version();
+			if (version == REL::Version{ 1, 5, 97, 0 }) {
+				return PartSitePlan{ 15527, { { { 15501, 0xCBF }, { 15524, 0x193 }, { 15526, 0x1D7 } } } };
+			}
+			if (version == REL::Version{ 1, 6, 1170, 0 }) {
+				return PartSitePlan{ 15704, { { { 15678, 0xE11 }, { 15701, 0x193 }, { 15703, 0x1D7 } } } };
+			}
+			if (version == REL::Version{ 1, 7, 104, 0 }) {
+				return PartSitePlan{ 15704, { { { 15678, 0xE21 }, { 15701, 0x193 }, { 15703, 0x1D7 } } } };
+			}
+			return std::nullopt;
+		}
+
+		// all three or none: each must still be the game's own call onto that function (Light Placer hooks the function's entry, never a
+		// call site, so its hook leaves them as they are)
+		void InstallPartSites()
+		{
+			if (!gWatchTheirArt) {
+				return;
+			}
+			const auto plan = PartSitesRead();
+			if (!plan) {
+				SKSE::log::info("their lights: this game's part calls were not read; a creature that comes is looked at for a few frames");
+				return;
+			}
+			auto&                         trampoline = SKSE::GetTrampoline();
+			const auto                    function = REL::Relocation<std::uintptr_t>{ REL::ID(plan->function) }.address();
+			std::array<std::uintptr_t, 3> at{};
+			bool                          found = trampoline.free_size() >= kPartSiteBytes;
+			for (std::size_t i = 0; i < at.size(); ++i) {
+				at[i] = REL::Relocation<std::uintptr_t>{ REL::ID(plan->sites[i].first) }.address() + plan->sites[i].second;
+				std::int32_t rel = 0;
+				const bool   call = LightKit::IsCallAt(at[i]);
+				if (call) {
+					std::memcpy(&rel, reinterpret_cast<const void*>(at[i] + 1), sizeof(rel));
+				}
+				found = found && call && at[i] + 5 + static_cast<std::intptr_t>(rel) == function;
+			}
+			if (!found) {
+				SKSE::log::warn(
+					"their lights: a part call was not found as read (another plugin changed it) or the trampoline is full; a creature that "
+					"comes is looked at for a few frames");
+				return;
+			}
+			PartAdded<0>::func = trampoline.write_call<5>(at[0], PartAdded<0>::thunk);
+			PartAdded<1>::func = trampoline.write_call<5>(at[1], PartAdded<1>::thunk);
+			PartAdded<2>::func = trampoline.write_call<5>(at[2], PartAdded<2>::thunk);
+			gPartsHooked = true;
+			SKSE::log::info("their lights: another mod's lights on a body are noted as each part is added (three calls)");
+		}
+	}
+
+	void NoteLightMade(RE::TESObjectREFR* a_ref) noexcept
+	{
+		if (gWatchAbility.load(std::memory_order_relaxed) && a_ref) {
+			Guarded("a light made on a creature", [a_ref]() { NoteTheirs(a_ref); });
 		}
 	}
 
@@ -1804,6 +1929,8 @@ namespace Plugin
 		InstallStoreSite();
 		// after Light Placer's own hook of this slot (its hooks go in at plugin load, ours at data load), so its lights are there; none with no file to answer
 		gWatchTheirArt = OthersLightBodies();
+		gWatchAbility = AnyAbilityLights();
+		InstallPartSites();
 		REL::Relocation<std::uintptr_t> art{ RE::ModelReferenceEffect::VTABLE[0] };
 		if (gWatchTheirArt || AnyArtRows()) {
 			ArtInit::func = art.write_vfunc(0x36, ArtInit::thunk);

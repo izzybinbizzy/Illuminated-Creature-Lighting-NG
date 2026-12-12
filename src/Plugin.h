@@ -7,6 +7,7 @@
 #pragma once
 
 #include "AnimaMath.h"
+#include "FloorLightMath.h"
 #include "LightKit.h"
 
 namespace Plugin
@@ -46,12 +47,16 @@ namespace Plugin
 
 	// ------------------------------------------------------------------ Settings.cpp: IlluminatedCreatureLightingNG\Settings.ini, written by the menu
 	void                          LoadSettings();
-	void                          LoadAdvanced();              // the Advanced Settings file, once at game start, before any light (Anima::gTuning)
-	bool                          SaveSettings();              // any thread; false when the file could not be written (logged)
-	[[nodiscard]] bool            SettingsUnread() noexcept;   // the file is there and was not read whole: nothing saved this session
-	[[nodiscard]] bool            SettingsDamaged() noexcept;  // held unread only for a few letters that are not UTF-8: its values are used
-	[[nodiscard]] std::string     AdvancedUnread();            // the Advanced Settings files not read whole, by name, or empty: their values are not used
-	[[nodiscard]] bool            AdvancedDamaged() noexcept;  // an Advanced Settings file read with a few letters that are not UTF-8: its readable values used
+	void                          LoadAdvanced();                 // the Advanced Settings file, once at game start, before any light (Anima::gTuning)
+	bool                          SaveSettings();                 // any thread; false when the file could not be written (logged)
+	[[nodiscard]] bool            SettingsUnread() noexcept;      // the file is there and was not read whole: nothing saved this session
+	const char*                   MarkSettingsUnread() noexcept;  // its read failed (a throw): a file there whose values were not taken is held; gives what holds, for the log
+	const char*                   MarkAdvancedUnread() noexcept;  // the Advanced Settings read failed (a throw): unless their values were taken the menu names them unread; gives what holds
+	void                          LogSettingsCause() noexcept;    // after the critical line: why Settings.ini was not read, unless logged already
+	void                          LogAdvancedCause() noexcept;    // after the critical line: the Advanced warnings not logged yet
+	[[nodiscard]] bool            SettingsDamaged() noexcept;     // held unread only for a few letters that are not UTF-8: its values are used
+	[[nodiscard]] std::string     AdvancedUnread();               // the Advanced Settings files not read whole, by name (with the title when none was used), or empty
+	[[nodiscard]] bool            AdvancedDamaged() noexcept;     // an Advanced Settings file read with a few letters that are not UTF-8: its readable values used
 	[[nodiscard]] Anima::Settings SettingsNow();
 	void                          UpdateSettings(const std::function<void(Anima::Settings&)>& a_change);  // under the lock, clamped
 
@@ -90,6 +95,7 @@ namespace Plugin
 	[[nodiscard]] bool OthersLightBodies();  // any thread once data load is done: another mod's Light Placer file names a body or art model
 	// any thread once data load is done: does this magic effect belong to an ability that carries a light
 	[[nodiscard]] bool IsAbilityLight(RE::FormID a_effect);
+	[[nodiscard]] bool AnyAbilityLights();
 	void               NoteWornLight(RE::Actor* a_actor, RE::FormID a_effect);  // main thread: the game's apply event said such an effect reached it
 	void               ReadWornLights(RE::Actor* a_actor);                      // main thread: what it wears now, read when it loads
 	void               ForgetWornLights();                                      // a game loads, or a new one starts: the marks are the old game's
@@ -116,7 +122,7 @@ namespace Plugin
 
 	void                      ReadSpellRecords();                             // data load: the records the spell and burst rows name get a light of ours
 	[[nodiscard]] bool        ArtLeftToLightPlacer();                         // Light Placer loaded: it lights the art rows from our own file
-	void                      WarnIfNoLightPlacer(std::string_view a_mod);    // data load: one box on Community Shaders without Light Placer
+	void                      WarnIfNoLightPlacer(std::string_view a_mod);    // data load: one log line on Community Shaders without Light Placer
 	void                      ApplySpellRecords(const Anima::Settings& a_s);  // the settings onto them (data load, the menu)
 	[[nodiscard]] std::size_t SpellRecordCount();
 	// the records whose light slot holds a light of ours now, as "<form id hex>" (a test reads one record by its form id)
@@ -127,13 +133,31 @@ namespace Plugin
 	[[nodiscard]] std::array<std::uint64_t, 5> SwitchCulls();
 	// the trampoline room the spell-light call sites take (SpellLights.cpp): four light-making calls and two updates, 14 bytes each
 	inline constexpr std::size_t kSpellSiteBytes = 6 * 14;
+	// the AE-only casting art site's share of kSpellSiteBytes
+	inline constexpr std::size_t kAeOnlySpellSiteBytes = 14;
+	// the builds whose call sites were read at the offsets the code uses (the Signatures rows; plugin framework section 2) - the spell,
+	// store, part and impact sites and the floor light fix's, one table: elsewhere they stand down and take no trampoline room. Asked
+	// before any id is looked up
+	[[nodiscard]] inline bool SitesRead()
+	{
+		const auto v = REL::Module::get().version();
+		return FloorLightMath::SitesRead(v.major(), v.minor(), v.patch());
+	}
 	// the call that sets a splash's copy up (CreatureLights.cpp InstallImpactCopied), one 5-byte call
 	inline constexpr std::size_t kImpactSiteBytes = 14;
-	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite, AE), one 5-byte call
+	// Store3D's call into its loaded event, which every stored 3D passes (CreatureLights.cpp InstallStoreSite), one 5-byte call
 	inline constexpr std::size_t kStoreSiteBytes = 14;
 	// set once at data load when that call is hooked: a queued load's body is then noted at its store, on any thread, and the two
 	// Load3D hooks note no queued load
 	inline std::atomic<bool> gStoreHooked{ false };
+	// the three calls that add a worn part's addon nodes (CreatureLights.cpp InstallPartSites), 5-byte calls
+	inline constexpr std::size_t kPartSiteBytes = 3 * 14;
+	// set once at data load when a Light effect's light call is wrapped - only on the builds whose call was read (SitesRead), and
+	// only when the sites go in at all: a spell target or a stream row in the creatures files (SpellLights.cpp). A lit ability's light is
+	// then noted as it is made, one look per note; otherwise the few-frame look covers it
+	inline std::atomic<bool> gLightSiteHooked{ false };
+	// any thread: the game's light call made a light for this reference - a lit ability's on a creature is another mod's (one read when none is)
+	void NoteLightMade(RE::TESObjectREFR* a_ref) noexcept;
 	// between a save's pre-load and its post-load (SaveLoading): a note that would hold a game object past the old world is not taken
 	inline std::atomic<bool> gSaveLoading{ false };
 	// any thread: a row names this reference's base and the object route is armed (two reads; the store hook's first test)

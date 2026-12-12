@@ -37,7 +37,7 @@ namespace Plugin
 		{
 			RE::FormID id{ 0 };
 			bool       on{ false };
-			// only a queued load's body where no store call is hooked (SE / VR): the game stores it later and says nothing. Every other note
+			// only a queued load's body where no store call is hooked (VR, a build whose site was not read, or a read build where the call was not found as read or the trampoline was full): the game stores it later and says nothing. Every other note
 			// is by form id alone, and the task reads the body the game stored
 			RE::NiPointer<RE::NiAVObject> node;
 		};
@@ -278,7 +278,7 @@ namespace Plugin
 			{
 				auto* node = func(a_this, a_background);
 				// a queued load is noted at its store, on any thread, where that call is hooked (CreatureLights.cpp StoreEvent). One that
-				// is not queued is stored before the task runs: its id alone. A queued one with no store hook (SE / VR) carries its body, but
+				// is not queued is stored before the task runs: its id alone. A queued one with no store hook (gStoreHooked false: VR, a build not read, a call not found as read, a full trampoline) carries its body, but
 				// not while a save loads (a carried old body would outlive its world; the loading screen's end lights every object again)
 				const bool hooked = gStoreHooked.load(std::memory_order_relaxed);
 				const bool carry = a_background && !hooked;

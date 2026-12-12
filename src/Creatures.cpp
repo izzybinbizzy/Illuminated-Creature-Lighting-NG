@@ -1171,6 +1171,8 @@ namespace Plugin
 
 	bool IsAbilityLight(RE::FormID a_effect) { return gAbilityLights.contains(a_effect); }
 
+	bool AnyAbilityLights() { return !gAbilityLights.empty(); }
+
 	void ForgetWornLights()
 	{
 		gWore.clear();

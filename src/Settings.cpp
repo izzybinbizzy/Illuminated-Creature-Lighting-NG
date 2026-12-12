@@ -195,7 +195,11 @@ namespace Plugin
 			const bool named = gAdvancedUnread.load(std::memory_order_acquire) && !gUnreadFiles.empty() && gUnreadFiles != title;
 			return named ? gUnreadFiles + ", " + title : title;
 		}
-		return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{};
+		if (!gAdvancedUnread.load(std::memory_order_acquire)) {
+			return {};
+		}
+		// a failed read that could store no file name (no memory then) still names the Advanced Settings, so the menu keeps its warning
+		return gUnreadFiles.empty() ? std::string(Anima::kAdvancedTitle) + " - Advanced Settings" : gUnreadFiles;
 	}
 	bool AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 

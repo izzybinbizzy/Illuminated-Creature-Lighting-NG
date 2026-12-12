@@ -405,10 +405,16 @@ namespace AdvancedSettings
 		} catch (...) {
 			Result r{ Defaults(a_knobs), {}, 0, false };
 			r.failed = true;
+			// the cause for the log on its own: a failure naming the files below still leaves it (with no memory at all neither can be made,
+			// nor the host's log line; r.failed still reaches the menu)
+			try {
+				r.warnings.emplace_back("the settings files could not be read (a file system or memory failure); every value keeps its default this session");
+			} catch (...) {
+				r.warnings = {};
+			}
 			// named for the menu: each file that is there (the player's file is in no download), the shipped one too when it was just
 			// written - its values were not applied this session either - or the title when neither can be named
 			try {
-				r.warnings.emplace_back("the settings files could not be read (a file system or memory failure); every value keeps its default this session");
 				std::error_code ec;
 				const auto      main = MainPath(a_folder, a_title);
 				const auto      custom = CustomPath(a_folder, a_title);

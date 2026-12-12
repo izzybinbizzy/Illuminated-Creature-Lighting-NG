@@ -28,13 +28,15 @@ namespace StreamRows
 		constexpr std::size_t                  kMostRowLights = 64;  // every row light in the scene together
 		constexpr int                          kMakeRetries = 30;    // back-to-back frames a failed make is retried before waiting for a release
 		constexpr std::size_t                  kMostPerRow = 20;
-		// a row's shadow is one of its lights; at most this many row shadows in the scene, so flying spells never crowd the world's own
-		// shadow lights out of the lighting's few shadow slots
-		constexpr std::size_t kMostRowShadows = 2;
-		constexpr std::size_t kNoShadow = static_cast<std::size_t>(-1);
-		constexpr float       kRowPlain = 0.5f;     // every row off Community Shaders
-		constexpr float       kRowHeight = 100.0f;  // a beam's usual height over the ground it lights
-		constexpr int         kShaders = 0, kEnb = 1, kVanilla = 2;
+		// a row's shadow is one of its lights; at most this many row shadows from this plugin's rows (each carrier counts its own), so
+		// flying spells never crowd the world's own shadow lights out of the lighting's few shadow slots
+		constexpr std::size_t   kMostRowShadows = 2;
+		constexpr std::size_t   kNoShadow = static_cast<std::size_t>(-1);
+		constexpr std::uint32_t kSeatSettle = 30;     // frames a row's lit or dark state holds before its shadow seat follows it
+		constexpr std::uint32_t kSeatTries = 3;       // refused shadow lights asked again on the next frames, then left to the next seat event
+		constexpr float         kRowPlain = 0.5f;     // every row off Community Shaders
+		constexpr float         kRowHeight = 100.0f;  // a beam's usual height over the ground it lights
+		constexpr int           kShaders = 0, kEnb = 1, kVanilla = 2;
 
 		bool  InverseSquare() { return gHost.inverseSquare && gHost.inverseSquare(); }
 		int   LightingNow() { return gHost.lighting ? gHost.lighting() : kVanilla; }
@@ -107,6 +109,11 @@ namespace StreamRows
 			Fired                                   fired;                // the staff that fired it (KeepFired)
 			std::size_t                             shadow{ kNoShadow };  // which of its lights casts the row's shadow (MoveRows lays it mid-row)
 			bool                                    resting{ false };     // MoveRows: the row rests dark (no length, or no one casting it)
+			// the rest state the seats go by: it follows `resting` only once that has held kSeatSettle frames, so a row that flickers between
+			// lit and dark never trades its shadow light back and forth; a new row counts as resting until it has been lit that long
+			bool          seatRest{ true };
+			std::uint32_t steady{ 0 };
+			std::uint32_t seatTries{ 0 };  // shadow lights the scene refused this row since its seat state last moved
 		};
 		bool gShort = false;  // main thread: a live row has fewer lights than it asked for (TopUpRows)
 		// the row-shadow seats should be looked at again (SeatRows on the next awake frame): a seat freed, a row came out of its rest or
@@ -206,7 +213,7 @@ namespace StreamRows
 			gRowLights -= (std::min)(gRowLights, it->second.lights.size());
 			if (it->second.shadow != kNoShadow) {
 				gRowShadows -= (std::min)(gRowShadows, std::size_t{ 1 });
-				gSeatsMoved.store(true, std::memory_order_relaxed);
+				gSeatsMoved.store(true, std::memory_order_relaxed);  // a seat freed: another row may take it
 			}
 			if (!it->second.lights.empty()) {
 				gRoomFreed.store(true, std::memory_order_relaxed);
@@ -434,10 +441,16 @@ namespace StreamRows
 				}
 				// nothing drawn, no one casting it, or no spot at all (a row with no reach): the row rests dark
 				const bool rests = stopped || row.empty();
-				if (rests != live.resting) {
-					// a resting row gives its shadow seat back and a lit one may take one (SeatRows, outside this pass)
-					live.resting = rests;
-					gSeatsMoved.store(true, std::memory_order_relaxed);
+				live.steady = rests == live.resting ? live.steady + 1 : 0;
+				live.resting = rests;
+				// a row dark for a while gives its shadow seat back and one lit for a while may take one (SeatRows, outside this pass); with
+				// no row shadow from the host and no seat held, nothing is asked
+				if (live.steady == kSeatSettle && rests != live.seatRest) {
+					live.seatRest = rests;
+					live.seatTries = 0;
+					if (live.shadow != kNoShadow || RowShadowOn()) {
+						gSeatsMoved.store(true, std::memory_order_relaxed);
+					}
 				}
 				if (rests) {
 					for (auto& bs : live.lights) {
@@ -656,50 +669,65 @@ namespace StreamRows
 			}
 		}
 
-		// the row-shadow seats given out again (a seat freed, a row went into or out of its rest, the host's switch moved): a resting row
-		// hands its shadow light back for a plain one, and each lit row without one takes a free seat the same way - its light count never
-		// changes, so the cap and the row's layout stay as they are. A row the scene refused waits for the next seat to free. Main thread.
+		// the row-shadow seats given out again (a seat freed, a row settled lit or dark, the host's switch moved). A row that settled dark, or
+		// every row once the host's switch is off, lets its shadow light go at once - the row is one light short until the top-up hangs a
+		// plain one in its place; each row settled lit without one then takes a free seat by swapping one of its lights for a shadow light,
+		// so its count and layout stay as they are. A swap the scene refuses is asked again on the next frames, kSeatTries times. Main thread.
 		void SeatRows()
 		{
 			auto* scene = LightKit::Scene();
 			if (!scene) {
+				gSeatsMoved.store(true, std::memory_order_relaxed);  // no scene now (a load): looked at again on the next awake frame
 				return;
 			}
 			const bool on = RowShadowOn();
 			const bool isl = InverseSquare();
-			// one light of a row swapped for a new one of the other kind; false when the new one could not hang (the old one stays)
-			const auto swap = [&](Live& a_live, std::size_t a_at, bool a_shadow) {
-				auto*      node = a_live.root ? a_live.root->AsNode() : nullptr;
-				const auto rec = gRows.find(a_live.base);
-				auto*      bs = node && rec != gRows.end() ? HangRowLight(node, scene, rec->second.color, isl, a_shadow) : nullptr;
-				if (!bs) {
-					return false;
-				}
-				TakeRowLight(scene, a_live.lights[a_at]);
-				a_live.lights[a_at].reset(bs);
-				return true;
-			};
-			std::lock_guard l{ gLiveLock };
-			for (auto& [root, live] : gLive) {
-				if (live.shadow != kNoShadow && (live.resting || !on) && live.shadow < live.lights.size() && swap(live, live.shadow, false)) {
+			bool       moved = false;
+			bool       retry = false;
+			{
+				std::lock_guard l{ gLiveLock };
+				for (auto& [root, live] : gLive) {
+					if (live.shadow == kNoShadow || (on && !live.seatRest)) {
+						continue;
+					}
+					if (live.shadow < live.lights.size()) {
+						TakeRowLight(scene, live.lights[live.shadow]);
+						live.lights.erase(live.lights.begin() + static_cast<std::ptrdiff_t>(live.shadow));
+						gRowLights -= (std::min)(gRowLights, std::size_t{ 1 });
+						gShort = true;
+						gMakeFailed.store(true, std::memory_order_relaxed);  // the top-up hangs its plain light next frame
+					}
 					live.shadow = kNoShadow;
 					gRowShadows -= (std::min)(gRowShadows, std::size_t{ 1 });
+					moved = true;
+				}
+				for (auto& [root, live] : gLive) {
+					if (!on || gRowShadows >= kMostRowShadows) {
+						break;
+					}
+					auto*      node = live.root && live.root->parent ? live.root->AsNode() : nullptr;
+					const auto rec = gRows.find(live.base);
+					if (live.shadow != kNoShadow || live.seatRest || live.seatTries >= kSeatTries || live.lights.empty() || !node || rec == gRows.end()) {
+						continue;
+					}
+					const auto at = live.lights.size() / 2;
+					if (auto* bs = HangRowLight(node, scene, rec->second.color, isl, true)) {
+						TakeRowLight(scene, live.lights[at]);
+						live.lights[at].reset(bs);
+						live.shadow = at;
+						++gRowShadows;
+						moved = true;
+					} else {
+						retry = ++live.seatTries < kSeatTries || retry;
+					}
+				}
+				if (moved) {
+					MoveRows();  // the new light laid out at once, not a frame late
 				}
 			}
-			// a swap the scene refuses changes nothing, so nothing asks again until the next seat event: never once a frame
-			for (auto& [root, live] : gLive) {
-				if (!on || gRowShadows >= kMostRowShadows) {
-					break;
-				}
-				if (live.shadow != kNoShadow || live.resting || live.lights.empty() || !live.root || !live.root->parent) {
-					continue;
-				}
-				if (const auto at = live.lights.size() / 2; swap(live, at, true)) {
-					live.shadow = at;
-					++gRowShadows;
-				}
+			if (retry) {
+				gSeatsMoved.store(true, std::memory_order_relaxed);
 			}
-			MoveRows();  // the new lights laid out at once, not a frame late
 		}
 
 		// a bolt's, flame's or cone's row: as many small lights as its range needs (BeamRow::Lay), hung off its root, within the scene's
@@ -726,7 +754,6 @@ namespace StreamRows
 			}
 			std::size_t n = 0;
 			std::size_t wanted = 0;
-			bool        shadow = false;
 			{
 				std::lock_guard l{ gLiveLock };
 				if (gLive.contains(a_root)) {
@@ -735,8 +762,6 @@ namespace StreamRows
 				if (gRowLights >= kMostRowLights) {
 					SweepGone(scene);
 				}
-				// one light stands for the row's shadow, within the scene's row-shadow cap; the lighting's own shadow system schedules it
-				shadow = RowShadowOn() && gRowShadows < kMostRowShadows;
 				const auto most = InverseSquare() ? kMostPerRow : static_cast<std::size_t>(BeamRow::PlainLights());
 				const auto want = BeamRow::Lay(proj->GetProjectileRuntimeData().range, static_cast<int>(most), a_rec.reach, kRowHeight);
 				n = (std::min)(want.size(), kMostRowLights - (std::min)(gRowLights, kMostRowLights));
@@ -752,18 +777,9 @@ namespace StreamRows
 			}
 			const bool                              isl = InverseSquare();
 			std::vector<RE::NiPointer<RE::BSLight>> made;
-			std::size_t                             shadowAt = kNoShadow;
 			for (std::size_t i = 0; i < n; ++i) {
-				// the first light asks to cast the shadow (MoveRows places it mid-row); one the scene refuses is made again as a plain light,
-				// so the row is never short for its shadow
-				const bool asShadow = shadow && i == 0;
-				auto*      bs = HangRowLight(a_root, scene, a_rec.color, isl, asShadow);
-				if (!bs && asShadow) {
-					bs = HangRowLight(a_root, scene, a_rec.color, isl, false);
-				} else if (bs && asShadow) {
-					shadowAt = made.size();
-				}
-				if (bs) {
+				// plain lights: the row takes a shadow seat once it has been lit a while (SeatRows)
+				if (auto* bs = HangRowLight(a_root, scene, a_rec.color, isl, false)) {
 					made.emplace_back(bs);
 				}
 			}
@@ -783,10 +799,8 @@ namespace StreamRows
 			}
 			std::lock_guard l{ gLiveLock };
 			gRowLights += made.size();
-			gRowShadows += shadowAt != kNoShadow ? 1 : 0;
 			gShort = gShort || made.size() < wanted;
-			gLive.emplace(a_root, Live{ RE::NiPointer<RE::NiAVObject>(a_root), a_base, std::move(made), RE::NiPointer<RE::TESObjectREFR>(a_ref), wanted,
-									  a_fired, shadowAt });
+			gLive.emplace(a_root, Live{ RE::NiPointer<RE::NiAVObject>(a_root), a_base, std::move(made), RE::NiPointer<RE::TESObjectREFR>(a_ref), wanted, a_fired });
 			MoveRows();  // laid out at once, not a frame late
 		}
 

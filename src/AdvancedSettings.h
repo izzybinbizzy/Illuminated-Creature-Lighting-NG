@@ -129,7 +129,10 @@ namespace AdvancedSettings
 
 		// the power of ten of a number's first nonzero digit (digits, an optional point, an optional exponent; checked as a number before
 		// this is asked): below 0 the number is under 1, at 0 or above it is 1 or more; a number of only zeros is very small. The
-		// exponent is held at a million either way, far past any range, so a long one cannot overflow
+		// exponent is held at a million million either way: past the most digits a file under its size cap can hold (16 MiB), so the
+		// digits still move the answer, and a long exponent cannot overflow
+		inline constexpr long long kTenCap = 1000000000000;
+
 		[[nodiscard]] inline long long TenPower(std::string_view a_number) noexcept
 		{
 			if (!a_number.empty() && (a_number.front() == '-' || a_number.front() == '+')) {
@@ -145,7 +148,7 @@ namespace AdvancedSettings
 					rest.remove_prefix(1);
 				}
 				for (const char c : rest) {
-					exponent = std::min<long long>(exponent * 10 + (c - '0'), 1000000);
+					exponent = std::min<long long>(exponent * 10 + (c - '0'), kTenCap);
 				}
 				exponent = down ? -exponent : exponent;
 			}
@@ -160,7 +163,7 @@ namespace AdvancedSettings
 					return -static_cast<long long>(first) - 1 + exponent;
 				}
 			}
-			return -1000000;
+			return -kTenCap;
 		}
 
 		[[nodiscard]] inline std::string NoSetting(std::string_view a_shownSection, std::string_view a_section, std::string_view a_key,

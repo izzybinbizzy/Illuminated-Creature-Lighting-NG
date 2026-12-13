@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 44;
+	inline constexpr int kCount = 49;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -138,6 +138,23 @@ namespace AdvancedSettingsChecks
 			const auto r = ReadText(text);
 			ADVANCED_CHECK(r.values[2] == 4.0f && r.warnings.size() == 1);
 		}
+		// a leading + is the number; a number past every range is held at the limit its size names (400 nines then e-1 is huge, a 0.
+		// with 400 zeros then 1 is tiny), whatever sign its exponent has
+		const auto plus = ReadText("[Lights]\nSwing=+0.5\n");
+		ADVANCED_CHECK(plus.values[1] == 0.5f && plus.warnings.empty() && plus.read == 1);
+		const auto huge = ReadText("[Lights]\nSwing=" + std::string(400, '9') + "e-1\n");
+		ADVANCED_CHECK(huge.values[1] == 2.0f && huge.read == 1);
+		const auto tinyText = ReadText("[Lights]\nSwing=0." + std::string(400, '0') + "1\n");
+		ADVANCED_CHECK(tinyText.values[1] == 0.0f && tinyText.read == 1);
+		// a quote cut short ends at a whole letter: an e with an accent after 63 letters is left out whole, never half
+		const auto accent = ReadText("[Lights]\nSwing=" + std::string(63, 'a') + "\xC3\xA9x\n");
+		ADVANCED_CHECK(accent.warnings.size() == 1 && accent.warnings[0].find(std::string(63, 'a') + "...") != std::string::npos);
+		// past the warning cap a key written twice makes no more warnings
+		std::string twice = "[Lights]\nCount=3\n";
+		for (int i = 0; i < 200; ++i) {
+			twice += "Count=4\n";
+		}
+		ADVANCED_CHECK(ReadText(twice).warnings.size() == AdvancedSettings::kMostWarnings + 1);
 		// a missing value: the rest read, the file written again
 		const auto part = ReadText("[Lights]\nCount=2\nSwing=0\n");
 		ADVANCED_CHECK(!part.complete && part.read == 2 && part.values[2] == 4.0f && !part.failed);

@@ -114,10 +114,53 @@ namespace AdvancedSettings
 
 		// a key that is no setting, named; with the setting it is most likely a misspelling of (a few letters off, the nearer section first)
 		// when exactly one is nearest
-		// a text quoted from the file, cut to kMostQuoted letters
+		// a text quoted from the file, cut to kMostQuoted bytes at the end of a whole UTF-8 letter (never inside one)
 		[[nodiscard]] inline std::string Quoted(std::string_view a_text)
 		{
-			return a_text.size() <= kMostQuoted ? std::string(a_text) : std::string(a_text.substr(0, kMostQuoted)) + "...";
+			if (a_text.size() <= kMostQuoted) {
+				return std::string(a_text);
+			}
+			std::size_t cut = kMostQuoted;
+			while (cut > 0 && (static_cast<unsigned char>(a_text[cut]) & 0xC0) == 0x80) {
+				--cut;
+			}
+			return std::string(a_text.substr(0, cut)) + "...";
+		}
+
+		// the power of ten of a number's first nonzero digit (digits, an optional point, an optional exponent; checked as a number before
+		// this is asked): below 0 the number is under 1, at 0 or above it is 1 or more; a number of only zeros is very small. The
+		// exponent is held at a million either way, far past any range, so a long one cannot overflow
+		[[nodiscard]] inline long long TenPower(std::string_view a_number) noexcept
+		{
+			if (!a_number.empty() && (a_number.front() == '-' || a_number.front() == '+')) {
+				a_number.remove_prefix(1);
+			}
+			const auto e = a_number.find_first_of("eE");
+			const auto digits = a_number.substr(0, e);
+			long long  exponent = 0;
+			if (e != std::string_view::npos) {
+				auto       rest = a_number.substr(e + 1);
+				const bool down = !rest.empty() && rest.front() == '-';
+				if (!rest.empty() && (rest.front() == '-' || rest.front() == '+')) {
+					rest.remove_prefix(1);
+				}
+				for (const char c : rest) {
+					exponent = std::min<long long>(exponent * 10 + (c - '0'), 1000000);
+				}
+				exponent = down ? -exponent : exponent;
+			}
+			const auto point = digits.find('.');
+			const auto whole = digits.substr(0, point);
+			if (const auto first = whole.find_first_not_of('0'); first != std::string_view::npos) {
+				return static_cast<long long>(whole.size() - first) - 1 + exponent;
+			}
+			if (point != std::string_view::npos) {
+				const auto part = digits.substr(point + 1);
+				if (const auto first = part.find_first_not_of('0'); first != std::string_view::npos) {
+					return -static_cast<long long>(first) - 1 + exponent;
+				}
+			}
+			return -1000000;
 		}
 
 		[[nodiscard]] inline std::string NoSetting(std::string_view a_shownSection, std::string_view a_section, std::string_view a_key,
@@ -212,6 +255,9 @@ namespace AdvancedSettings
 			return fail("could not be read: there was not enough memory");
 		} catch (const std::length_error&) {
 			return fail("could not be read: there was not enough memory");
+		} catch (...) {
+			// a stream set to throw on a read error: the read broke off, so none of it is used
+			return fail("could not be read to its end");
 		}
 		if (!a_in.eof()) {
 			return fail("could not be read to its end");
@@ -298,26 +344,30 @@ namespace AdvancedSettings
 			}
 			const auto& k = a_knobs[i];
 			if (seen[i]) {
-				warn(std::format("[{}] {} is written twice; the first stays", k.section, k.key));
+				if (room()) {
+					warn(std::format("[{}] {} is written twice; the first stays", k.section, k.key));
+				}
 				r.complete = false;
 				continue;
 			}
 			seen[i] = true;
+			// one leading + before a digit or a point is the number itself ("+0.5" is 0.5); from_chars takes no + of its own
+			std::string_view number = value;
+			if (number.size() > 1 && number.front() == '+' && (std::isdigit(static_cast<unsigned char>(number[1])) != 0 || number[1] == '.')) {
+				number.remove_prefix(1);
+			}
 			float v = 0.0f;
-			auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
-			// a number past the float range is held at the nearest limit, a tiny one is 0 (the file's notes: out of range is clamped)
-			if (ec == std::errc::result_out_of_range && end == value.data() + value.size()) {
-				double          d = 0.0;
-				const auto      wide = std::from_chars(value.data(), value.data() + value.size(), d);
-				const bool      tiny = wide.ec == std::errc::result_out_of_range ? value.find_first_of("eE") != std::string_view::npos &&
-				                                                                       value.find('-', value.find_first_of("eE")) != std::string_view::npos :
-				                                                                   std::abs(d) < 1.0;
-				const bool      below = !value.empty() && value.front() == '-';
+			auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), v);
+			// a number past the float range is held at the nearest limit, a tiny one is 0 (the file's notes: out of range is clamped);
+			// which of the two it is comes from the whole number - its first digit's place and its exponent together
+			if (ec == std::errc::result_out_of_range && end == number.data() + number.size()) {
+				const bool      tiny = Detail::TenPower(number) < 0;
+				const bool      below = !number.empty() && number.front() == '-';
 				constexpr float kMost = std::numeric_limits<float>::max();
 				v = tiny ? 0.0f : (below ? -kMost : kMost);
 				ec = std::errc{};
 			}
-			if (value.empty() || ec != std::errc{} || end != value.data() + value.size() || !std::isfinite(v)) {
+			if (number.empty() || ec != std::errc{} || end != number.data() + number.size() || !std::isfinite(v)) {
 				if (room()) {
 					warn(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, Detail::Quoted(value), Detail::Shown(r.values[i], k.whole)));
 				}

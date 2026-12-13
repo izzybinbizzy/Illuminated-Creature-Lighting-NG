@@ -215,7 +215,7 @@ namespace AdvancedSettings
 	// or after a value) passed over; a key written twice keeps its first value. A key under another section (an older file, a section
 	// renamed or misspelled) is read where it belongs when no other section has that key, named, and the file is written again; a key that
 	// is no setting is named with the setting it is most likely a misspelling of
-	[[nodiscard]] inline Result Read(std::istream& a_in, std::span<const Knob> a_knobs, std::span<const float> a_base)
+	[[nodiscard]] inline Result ReadBytes(std::string a_bytes, std::span<const Knob> a_knobs, std::span<const float> a_base)
 	{
 		Result r{ std::vector<float>(a_base.begin(), a_base.end()), {}, 0, true };
 		r.values.resize(a_knobs.size());
@@ -227,42 +227,15 @@ namespace AdvancedSettings
 			byKey[Detail::Lower(a_knobs[i].key)].push_back(i);
 			longest = std::max(longest, a_knobs[i].section.size());
 		}
-		// the whole stream first, then its text as SettingsFile judges it: UTF-16 (Notepad's "Unicode") is turned into UTF-8 and read like
-		// any file, at any size; a read that breaks off, bytes that are no text or a lack of memory fail the file, so it is never written over
+		// the text as SettingsFile judges it: UTF-16 (Notepad's "Unicode") is turned into UTF-8 and read like any file; bytes that are
+		// no text fail the file, so it is never written over
 		const auto fail = [&r](std::string a_why) {
 			r.warnings.push_back("the file " + std::move(a_why) + "; it is left as it is");
 			r.complete = false;
 			r.failed = true;
 			return r;
 		};
-		std::string bytes;
-		try {
-			std::array<char, 16384> chunk{};
-			for (;;) {
-				a_in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-				if (const auto got = a_in.gcount(); got > 0) {
-					// an advanced settings file is kilobytes: past 16 MiB the read stops before the bytes grow further
-					if (bytes.size() + static_cast<std::size_t>(got) > (std::size_t{ 16 } << 20)) {
-						return fail("is larger than 16 MB, which no settings file is");
-					}
-					bytes.append(chunk.data(), static_cast<std::size_t>(got));
-				}
-				if (!a_in) {
-					break;
-				}
-			}
-		} catch (const std::bad_alloc&) {
-			return fail("could not be read: there was not enough memory");
-		} catch (const std::length_error&) {
-			return fail("could not be read: there was not enough memory");
-		} catch (...) {
-			// a stream set to throw on a read error: the read broke off, so none of it is used
-			return fail("could not be read to its end");
-		}
-		if (!a_in.eof()) {
-			return fail("could not be read to its end");
-		}
-		const auto judged = SettingsFile::Judge(std::move(bytes));
+		const auto judged = SettingsFile::Judge(std::move(a_bytes));
 		if (judged.Unreadable() && !judged.Damaged()) {
 			return fail("could not be read: " + std::string(judged.why));
 		}
@@ -390,6 +363,47 @@ namespace AdvancedSettings
 		return r;
 	}
 
+	// the same from a stream: its bytes taken whole first (past 16 MiB, a read that breaks off or a lack of memory fail the file, so it
+	// is never written over), then read as ReadBytes reads them
+	[[nodiscard]] inline Result Read(std::istream& a_in, std::span<const Knob> a_knobs, std::span<const float> a_base)
+	{
+		const auto fail = [&](std::string a_why) {
+			Result r{ std::vector<float>(a_base.begin(), a_base.end()), {}, 0, false };
+			r.values.resize(a_knobs.size());
+			r.warnings.push_back("the file " + std::move(a_why) + "; it is left as it is");
+			r.failed = true;
+			return r;
+		};
+		std::string bytes;
+		try {
+			std::array<char, 16384> chunk{};
+			for (;;) {
+				a_in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+				if (const auto got = a_in.gcount(); got > 0) {
+					// an advanced settings file is kilobytes: past 16 MiB the read stops before the bytes grow further
+					if (bytes.size() + static_cast<std::size_t>(got) > (std::size_t{ 16 } << 20)) {
+						return fail("is larger than 16 MB, which no settings file is");
+					}
+					bytes.append(chunk.data(), static_cast<std::size_t>(got));
+				}
+				if (!a_in) {
+					break;
+				}
+			}
+		} catch (const std::bad_alloc&) {
+			return fail("could not be read: there was not enough memory");
+		} catch (const std::length_error&) {
+			return fail("could not be read: there was not enough memory");
+		} catch (...) {
+			// a stream set to throw on a read error: the read broke off, so none of it is used
+			return fail("could not be read to its end");
+		}
+		if (!a_in.eof()) {
+			return fail("could not be read to its end");
+		}
+		return ReadBytes(std::move(bytes), a_knobs, a_base);
+	}
+
 	[[nodiscard]] inline Result Read(std::istream& a_in, std::span<const Knob> a_knobs)
 	{
 		return Read(a_in, a_knobs, Defaults(a_knobs));
@@ -414,7 +428,9 @@ namespace AdvancedSettings
 	inline constexpr int kLayoutVersion = 1;
 
 	// the whole file through the shared layout: every knob with its value
-	[[nodiscard]] inline std::string Text(std::string_view a_title, std::span<const Knob> a_knobs, std::span<const float> a_values)
+	// a_resetNote: the mod's own lines under TO RESET A VALUE (AdvancedLayout::Render)
+	[[nodiscard]] inline std::string Text(std::string_view a_title, std::span<const Knob> a_knobs, std::span<const float> a_values,
+		std::string_view a_resetNote = {})
 	{
 		std::vector<AdvancedLayout::Row> rows;
 		rows.reserve(a_knobs.size());
@@ -423,7 +439,7 @@ namespace AdvancedSettings
 			rows.push_back({ std::string(k.section), std::string(k.key), std::string(k.note), k.def, k.lo, k.hi, i < a_values.size() ? a_values[i] : k.def,
 				k.whole, k.common });
 		}
-		return AdvancedLayout::Render(a_title, std::string(a_title) + " - Advanced Settings - Custom.ini", kLayoutVersion, rows);
+		return AdvancedLayout::Render(a_title, std::string(a_title) + " - Advanced Settings - Custom.ini", kLayoutVersion, rows, a_resetNote);
 	}
 
 	// "<folder>\<title> - Advanced Settings.ini" and the player's "... - Custom.ini" beside it
@@ -440,7 +456,8 @@ namespace AdvancedSettings
 	// both files when the game starts: the shipped file, written whole (its values kept) when it is missing or lacks a value - never when it
 	// is whole, so a file a player edited stays as it is; then the player's Custom file over it, never written. a_wrote says whether the
 	// shipped file was written; a write that fails is a warning, and the values read still hold
-	[[nodiscard]] inline Result LoadFiles(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
+	[[nodiscard]] inline Result LoadFiles(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote,
+		std::string_view a_resetNote = {})
 	{
 		a_wrote = false;
 		const auto main = MainPath(a_folder, a_title);
@@ -448,7 +465,10 @@ namespace AdvancedSettings
 		Result     r{ Defaults(a_knobs), {}, 0, false };
 		// a file that is there but cannot be read whole is never written over and none of its values is used (a damaged one's values
 		// are, SettingsFile's kDamaged): only a missing file is made
-		const auto readFile = [&](const std::filesystem::path& a_path, Result& a_into) {
+		// the shipped file's text as read (there or not): it is written over only while it still holds that text
+		bool        mainThere = false;
+		std::string mainRead;
+		const auto  readFile = [&](const std::filesystem::path& a_path, Result& a_into) {
 			std::error_code look;
 			if (!std::filesystem::exists(a_path, look) && !look) {
 				return;
@@ -464,8 +484,12 @@ namespace AdvancedSettings
 				a_into.unread.push_back(a_path.filename().string());
 				return;
 			}
-			std::istringstream in(whole.text);
-			auto               got = Read(in, a_knobs, a_into.values);
+			if (a_path == main) {
+				mainThere = true;
+				mainRead = whole.text;
+			}
+			// the text Whole took is read as it is: its size was judged there, on the file's own bytes
+			auto got = ReadBytes(whole.text, a_knobs, a_into.values);
 			// the text Whole hands on is already turned to UTF-8: a damaged file's verdict is Whole's, and it keeps the file unwritten
 			if (whole.Damaged() && !got.damaged) {
 				got.damaged = true;
@@ -490,8 +514,15 @@ namespace AdvancedSettings
 		if (!r.complete && !r.failed && !r.damaged) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
-			// WriteText stages its own file of this call's alone and moves it over the old one: no shared name of ours in between
-			if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values), false); cause != 0) {
+			// a file the player saved since it was read is never written over: a missing one is made only while still missing, an
+			// incomplete one rewritten only while it still holds the text read
+			const bool same = !mainThere || [&] {
+				const auto now = SettingsFile::Whole(main);
+				return now.state != SettingsFile::State::kAbsent && !now.Unreadable() && now.text == mainRead;
+			}();
+			if (!same) {
+				r.warnings.push_back(std::format("{} changed while it was read; it is left as it is", main.filename().string()));
+			} else if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote), false, mainThere); cause != 0) {
 				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
 			} else {
 				a_wrote = true;
@@ -549,10 +580,11 @@ namespace AdvancedSettings
 	// value at its default for this session and says so - in the log and, through each file there named as unread, in the menu - and
 	// writes nothing more (a_wrote still says whether the shipped file was written before the failure); only a failure to make even the
 	// defaults reaches the host's own guard
-	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote)
+	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote,
+		std::string_view a_resetNote = {})
 	{
 		try {
-			return LoadFiles(a_folder, a_title, a_knobs, a_wrote);
+			return LoadFiles(a_folder, a_title, a_knobs, a_wrote, a_resetNote);
 		} catch (const std::exception& e) {
 			return Failed(a_folder, a_title, a_knobs, a_wrote, e.what());
 		} catch (...) {

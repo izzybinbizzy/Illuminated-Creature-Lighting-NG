@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 49;
+	inline constexpr int kCount = 51;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -192,7 +192,11 @@ namespace AdvancedSettingsChecks
 		// the written file reads back to the same values, complete, with each note, range and default above its value
 		const std::array<float, 3> values{ 9.0f, 0.25f, 12.5f };
 		const auto                 text = AdvancedSettings::Text("A Mod", kSample, values);
-		const auto                 back = ReadText(text);
+		// a mod's reset note sits under TO RESET A VALUE, one line each, and no note leaves the text as it was
+		const auto noted = AdvancedSettings::Text("A Mod", kSample, values, "first line\nsecond line");
+		ADVANCED_CHECK(noted.find(";  there too.\n;  first line\n;  second line\n;\n") != std::string::npos);
+		ADVANCED_CHECK(text.find(";  there too.\n;\n") != std::string::npos);
+		const auto back = ReadText(text);
 		ADVANCED_CHECK(back.complete && back.warnings.empty() && back.values == std::vector<float>(values.begin(), values.end()));
 		ADVANCED_CHECK(text.find("; How many lights.\nCount = 9     ; default 16 - range 1 to 32\n") != std::string::npos);
 		ADVANCED_CHECK(text.find("; How much it swings.\nSwing = 0.25  ; default 1 - range 0 to 2\n") != std::string::npos);
@@ -229,11 +233,12 @@ namespace AdvancedSettingsChecks
 		Detail::Put(main, edited);
 		const auto again = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && again.values[2] == 12.5f && Detail::FileText(main) == edited);
-		Detail::Put(main, "[Lights]\nCount=3\n");
+		// the shipped file sets Seconds itself (2): the Custom file's 6 still wins, and the shipped file keeps its own 2 when it is completed
+		Detail::Put(main, "[Lights]\nCount=3\n[Fade]\nSeconds=2\n");
 		Detail::Put(custom, "[Fade]\nSeconds=6\n[Lights]\nNope=1\n");
 		const auto mixed = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		const auto mainBack = ReadText(Detail::FileText(main));
-		ADVANCED_CHECK(wrote && mainBack.complete && mainBack.values[0] == 3.0f && mainBack.values[2] == 4.0f);
+		ADVANCED_CHECK(wrote && mainBack.complete && mainBack.values[0] == 3.0f && mainBack.values[2] == 2.0f);
 		ADVANCED_CHECK(mixed.values[0] == 3.0f && mixed.values[2] == 6.0f && mixed.warnings.size() == 1 &&
 					   Detail::FileText(custom) == "[Fade]\nSeconds=6\n[Lights]\nNope=1\n");
 		// a shipped file that is there but cannot be read (here a folder in its place): left as it is, never replaced by the defaults
@@ -302,10 +307,11 @@ namespace AdvancedSettingsChecks
 	// the file the download carries equals the file at the defaults (written first with ADVANCED_DEFAULTS_WRITE set). The tests run from the
 	// plugin's own folder (plugin build.py, clang check.py), so a_folder is the package's folder from there
 	template <std::size_t N>
-	inline void Shipped(Check a_check, const std::filesystem::path& a_folder, std::string_view a_title, const std::array<AdvancedSettings::Knob, N>& a_knobs)
+	inline void Shipped(Check a_check, const std::filesystem::path& a_folder, std::string_view a_title, const std::array<AdvancedSettings::Knob, N>& a_knobs,
+		std::string_view a_resetNote = {})
 	{
 		const auto path = AdvancedSettings::MainPath(a_folder, a_title);
-		const auto want = AdvancedSettings::Text(a_title, a_knobs, AdvancedSettings::Defaults(a_knobs));
+		const auto want = AdvancedSettings::Text(a_title, a_knobs, AdvancedSettings::Defaults(a_knobs), a_resetNote);
 		if (Detail::EnvSet("ADVANCED_DEFAULTS_WRITE")) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);

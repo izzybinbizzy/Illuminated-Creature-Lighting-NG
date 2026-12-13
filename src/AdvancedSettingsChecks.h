@@ -318,7 +318,11 @@ namespace AdvancedSettingsChecks
 			Detail::Put(path, want);
 		}
 		ADVANCED_CHECK(std::filesystem::exists(path));
-		ADVANCED_CHECK(Detail::FileText(path) == want);
+		// a Windows checkout writes the shipped file with CRLF: the line ends are taken out before the text is compared, as the menu
+		// file's check does; every other byte stays compared exactly
+		auto got = Detail::FileText(path);
+		std::erase(got, '\r');
+		ADVANCED_CHECK(got == want);
 	}
 
 #undef ADVANCED_CHECK

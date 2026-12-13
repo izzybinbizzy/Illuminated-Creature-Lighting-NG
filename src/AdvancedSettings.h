@@ -55,13 +55,15 @@ namespace AdvancedSettings
 
 	struct Result
 	{
-		std::vector<float>       values;             // one per knob, in the table's order
-		std::vector<std::string> warnings;           // each value that did not read, was clamped, or is no setting
-		std::size_t              read{ 0 };          // the values taken from the file (or files)
-		bool                     complete{ false };  // every knob stood in the file and nothing else did
-		bool                     failed{ false };    // the file could not be read whole: it is never written over
-		std::vector<std::string> unread{};           // Load: the name of each file not read whole, so the menu can name it
-		bool                     damaged{ false };   // a file with bytes that are not UTF-8 (SettingsFile's kDamaged): values used, never written
+		std::vector<float>       values;               // one per knob, in the table's order
+		std::vector<std::string> warnings;             // each value that did not read, was clamped, or is no setting
+		std::size_t              read{ 0 };            // the values taken from the file (or files)
+		bool                     complete{ false };    // every knob stood in the file and nothing else did
+		bool                     failed{ false };      // the file could not be read whole: it is never written over
+		std::vector<std::string> unread{};             // Load: the name of each file not read whole, so the menu can name it
+		bool                     damaged{ false };     // a file with bytes that are not UTF-8 (SettingsFile's kDamaged): values used, never written
+		std::string              customText{};         // Load: the Custom file's text as this read took it (one read for its values and what it sets)
+		bool                     customRead{ false };  // ... and whether it was read (its values taken)
 	};
 
 	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
@@ -459,8 +461,10 @@ namespace AdvancedSettings
 	// both files when the game starts: the shipped file, written whole (its values kept) when it is missing or lacks a value - never when it
 	// is whole, so a file a player edited stays as it is; then the player's Custom file over it, never written. a_wrote says whether the
 	// shipped file was written; a write that fails is a warning, and the values read still hold
+	// a_reload: the game is running (a reload from the menu) - a shipped file that is there is never rewritten then, so a player saving
+	// it at that moment cannot lose the save; it is written whole at the next game start
 	[[nodiscard]] inline Result LoadFiles(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote,
-		std::string_view a_resetNote = {})
+		std::string_view a_resetNote = {}, bool a_reload = false)
 	{
 		a_wrote = false;
 		const auto main = MainPath(a_folder, a_title);
@@ -511,6 +515,10 @@ namespace AdvancedSettings
 			a_into.values = std::move(got.values);
 			a_into.read += got.read;
 			a_into.damaged = a_into.damaged || got.damaged;
+			if (a_path == custom) {
+				a_into.customText = whole.text;
+				a_into.customRead = true;
+			}
 		};
 		readFile(main, r);
 		// a damaged shipped file keeps its values and stays as it is: only a missing one, or a whole one that lacks a value, is written
@@ -525,6 +533,9 @@ namespace AdvancedSettings
 			}();
 			if (!same) {
 				r.warnings.push_back(std::format("{} changed while it was read; it is left as it is", main.filename().string()));
+			} else if (mainThere && a_reload) {
+				r.warnings.push_back(std::format("{} lacks a value; it is written whole at the next game start, not while the game runs",
+					main.filename().string()));
 			} else if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote), false, mainThere); cause != 0) {
 				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
 			} else {
@@ -584,10 +595,10 @@ namespace AdvancedSettings
 	// writes nothing more (a_wrote still says whether the shipped file was written before the failure); only a failure to make even the
 	// defaults reaches the host's own guard
 	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote,
-		std::string_view a_resetNote = {})
+		std::string_view a_resetNote = {}, bool a_reload = false)
 	{
 		try {
-			return LoadFiles(a_folder, a_title, a_knobs, a_wrote, a_resetNote);
+			return LoadFiles(a_folder, a_title, a_knobs, a_wrote, a_resetNote, a_reload);
 		} catch (const std::exception& e) {
 			return Failed(a_folder, a_title, a_knobs, a_wrote, e.what());
 		} catch (...) {

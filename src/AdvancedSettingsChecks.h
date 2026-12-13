@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 51;
+	inline constexpr int kCount = 53;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -241,6 +241,13 @@ namespace AdvancedSettingsChecks
 		ADVANCED_CHECK(wrote && mainBack.complete && mainBack.values[0] == 3.0f && mainBack.values[2] == 2.0f);
 		ADVANCED_CHECK(mixed.values[0] == 3.0f && mixed.values[2] == 6.0f && mixed.warnings.size() == 1 &&
 					   Detail::FileText(custom) == "[Fade]\nSeconds=6\n[Lights]\nNope=1\n");
+		// the Custom file's text handed on as this read took it, so what it sets is judged on the same text as its values
+		ADVANCED_CHECK(mixed.customRead && mixed.customText == "[Fade]\nSeconds=6\n[Lights]\nNope=1\n");
+		// while the game runs an incomplete shipped file that is there is never rewritten (a save of the player's then is never lost)
+		Detail::Put(main, "[Lights]\nCount=4\n");
+		const auto reloaded = AdvancedSettings::Load(dir, "A Mod", kSample, wrote, {}, true);
+		ADVANCED_CHECK(!wrote && reloaded.values[0] == 4.0f && Detail::FileText(main) == "[Lights]\nCount=4\n" &&
+					   std::ranges::any_of(reloaded.warnings, [](const std::string& a_w) { return a_w.find("next game start") != std::string::npos; }));
 		// a shipped file that is there but cannot be read (here a folder in its place): left as it is, never replaced by the defaults
 		std::filesystem::remove(main, ec);
 		std::filesystem::create_directory(main, ec);

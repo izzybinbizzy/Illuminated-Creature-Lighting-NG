@@ -67,7 +67,7 @@ namespace AdvancedSettings
 		bool                     customRead{ false };  // ... and whether it was read (its values taken)
 		std::vector<bool>        clamped{};            // the knobs whose line was outside its range and clamped: a player's own value even
 													   // where the clamp lands on the shipped default (empty: none)
-		std::vector<std::size_t> absent{};             // ReadBytes: the knobs the text holds no line for, in the table's order
+		std::vector<std::size_t> absent{};             // ReadJudged: the knobs the text holds no line for, in the table's order
 	};
 
 	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
@@ -224,7 +224,8 @@ namespace AdvancedSettings
 	// or after a value) passed over; a key written twice keeps its first value. A key under another section (an older file, a section
 	// renamed or misspelled) is read where it belongs when no other section has that key, and named; a key that is no setting is named
 	// with the setting it is most likely a misspelling of
-	[[nodiscard]] inline Result ReadBytes(std::string a_bytes, std::span<const Knob> a_knobs, std::span<const float> a_base)
+	// a_judged: the text as SettingsFile judged it (Judge, or Whole for a file read whole) - read once, never judged again
+	[[nodiscard]] inline Result ReadJudged(const SettingsFile::Read& a_judged, std::span<const Knob> a_knobs, std::span<const float> a_base)
 	{
 		Result r{ std::vector<float>(a_base.begin(), a_base.end()), {}, 0, true };
 		r.values.resize(a_knobs.size());
@@ -244,7 +245,7 @@ namespace AdvancedSettings
 			r.failed = true;
 			return r;
 		};
-		const auto judged = SettingsFile::Judge(std::move(a_bytes));
+		const auto& judged = a_judged;
 		if (judged.Unreadable() && !judged.Damaged()) {
 			return fail("could not be read: " + std::string(judged.why));
 		}
@@ -355,10 +356,13 @@ namespace AdvancedSettings
 				}
 				continue;
 			}
+			// the range is judged on the value as written: one a whole knob would round back inside it (-0.25 for 0 to 2) is still clamped,
+			// and still the player's own line
+			const bool outside = v < k.lo || v > k.hi;
 			if (k.whole) {
 				v = std::round(v);
 			}
-			if (v < k.lo || v > k.hi) {
+			if (outside || v < k.lo || v > k.hi) {
 				if (room()) {
 					warn(std::format("[{}] {}={} is outside {} to {}; clamped", k.section, k.key, Detail::Quoted(value), Detail::Shown(k.lo, k.whole),
 						Detail::Shown(k.hi, k.whole)));
@@ -377,6 +381,12 @@ namespace AdvancedSettings
 		}
 		r.complete = r.complete && r.absent.empty();
 		return r;
+	}
+
+	// the same from bytes: judged by SettingsFile first (UTF-16 turned into UTF-8, bytes that are no text failing the file)
+	[[nodiscard]] inline Result ReadBytes(std::string a_bytes, std::span<const Knob> a_knobs, std::span<const float> a_base)
+	{
+		return ReadJudged(SettingsFile::Judge(std::move(a_bytes)), a_knobs, a_base);
 	}
 
 	// the same from a stream: its bytes taken whole first (past 16 MiB, a read that breaks off or a lack of memory fail the file, so it
@@ -435,7 +445,8 @@ namespace AdvancedSettings
 			// a stream set to throw on a read error: the read broke off, so none of it is used
 			return fail("could not be read to its end");
 		}
-		if (!a_in.eof()) {
+		// a stream gone bad is a failed read even where it also reached its end
+		if (!a_in.eof() || a_in.bad()) {
 			return fail("could not be read to its end");
 		}
 		return ReadBytes(std::move(bytes), a_knobs, a_base);
@@ -465,9 +476,9 @@ namespace AdvancedSettings
 	inline constexpr int kLayoutVersion = 1;
 
 	// the whole file through the shared layout: every knob with its value
-	// a_resetNote: the mod's own lines under TO RESET A VALUE (AdvancedLayout::Render)
+	// a_resetNote: the mod's own lines under TO RESET A VALUE, a_liveReload: its menu reads the file again (AdvancedLayout::Render)
 	[[nodiscard]] inline std::string Text(std::string_view a_title, std::span<const Knob> a_knobs, std::span<const float> a_values,
-		std::string_view a_resetNote = {})
+		std::string_view a_resetNote = {}, bool a_liveReload = false)
 	{
 		std::vector<AdvancedLayout::Row> rows;
 		rows.reserve(a_knobs.size());
@@ -476,7 +487,7 @@ namespace AdvancedSettings
 			rows.push_back({ std::string(k.section), std::string(k.key), std::string(k.note), k.def, k.lo, k.hi, i < a_values.size() ? a_values[i] : k.def,
 				k.whole, k.common });
 		}
-		return AdvancedLayout::Render(a_title, std::string(a_title) + " - Advanced Settings - Custom.ini", kLayoutVersion, rows, a_resetNote);
+		return AdvancedLayout::Render(a_title, std::string(a_title) + " - Advanced Settings - Custom.ini", kLayoutVersion, rows, a_resetNote, a_liveReload);
 	}
 
 	// "<folder>\<title> - Advanced Settings.ini" and the player's "... - Custom.ini" beside it
@@ -497,7 +508,7 @@ namespace AdvancedSettings
 	// a_reload: the game is running (a reload from the menu); kept for the hosts' calls - with no rewrite of a file that is there, a reload
 	// needs no rule of its own
 	[[nodiscard]] inline Result LoadFiles(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote,
-		std::string_view a_resetNote = {}, [[maybe_unused]] bool a_reload = false)
+		std::string_view a_resetNote = {}, [[maybe_unused]] bool a_reload = false, bool a_liveReload = false)
 	{
 		a_wrote = false;
 		const auto main = MainPath(a_folder, a_title);
@@ -510,14 +521,21 @@ namespace AdvancedSettings
 		const auto readFile = [&](const std::filesystem::path& a_path, Result& a_into) {
 			std::error_code look;
 			if (!std::filesystem::exists(a_path, look) && !look) {
-				return;
+				// a link whose target is gone is there, as SettingsFile::Whole judges it: named unread, and the main file not made over it
+				std::error_code link;
+				if (!std::filesystem::is_symlink(std::filesystem::symlink_status(a_path, link)) || link) {
+					return;
+				}
+				look = std::make_error_code(std::errc::no_such_file_or_directory);
 			}
 			// a folder or anything else in the file's place is there but no file to read
 			const bool file = !look && std::filesystem::is_regular_file(a_path, look);
 			// read whole through SettingsFile, where a read error is told from the file's end: a failed read is never parsed as a prefix
 			const auto whole = file && !look ? SettingsFile::Whole(a_path) : SettingsFile::Read{};
 			if (!file || look || whole.state == SettingsFile::State::kAbsent || whole.state == SettingsFile::State::kUnreadable) {
-				a_into.warnings.push_back(std::format("{} could not be read; it is left as it is", a_path.filename().string()));
+				// Whole's own reason where it gave one (too big, could not be opened, no memory); a folder in its place has none
+				a_into.warnings.push_back(whole.why.empty() ? std::format("{} could not be read; it is left as it is", a_path.filename().string()) :
+															  std::format("{} could not be read ({}); it is left as it is", a_path.filename().string(), whole.why));
 				a_into.complete = false;
 				a_into.failed = true;
 				a_into.unread.push_back(a_path.filename().string());
@@ -526,14 +544,9 @@ namespace AdvancedSettings
 			if (a_path == main) {
 				mainThere = true;
 			}
-			// the text Whole took is read as it is: its size was judged there, on the file's own bytes
-			auto got = ReadBytes(whole.text, a_knobs, a_into.values);
-			// the text Whole hands on is already turned to UTF-8: a damaged file's verdict is Whole's, and it keeps the file unwritten
-			if (whole.Damaged() && !got.damaged) {
-				got.damaged = true;
-				got.warnings.push_back(std::string(whole.why) +
-									   "; its values are read, and it is not written over this session - save it again as UTF-8 text to clear this");
-			}
+			// the text Whole took and judged is read as it is, never judged again: a damaged file's verdict is Whole's, and it keeps the file
+			// unwritten
+			auto got = ReadJudged(whole, a_knobs, a_into.values);
 			// the shipped file is never completed by a rewrite: each value it lacks is named, at the default it keeps (the Custom file
 			// lacking a value is its normal state)
 			if (a_path == main && !got.failed) {
@@ -570,7 +583,7 @@ namespace AdvancedSettings
 		if (!mainThere && !r.failed) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
-			if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote), false, false); cause != 0) {
+			if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote, a_liveReload), false, false); cause != 0) {
 				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
 			} else {
 				a_wrote = true;
@@ -629,10 +642,10 @@ namespace AdvancedSettings
 	// writes nothing more (a_wrote still says whether the shipped file was written before the failure); only a failure to make even the
 	// defaults reaches the host's own guard
 	[[nodiscard]] inline Result Load(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote,
-		std::string_view a_resetNote = {}, bool a_reload = false)
+		std::string_view a_resetNote = {}, bool a_reload = false, bool a_liveReload = false)
 	{
 		try {
-			return LoadFiles(a_folder, a_title, a_knobs, a_wrote, a_resetNote, a_reload);
+			return LoadFiles(a_folder, a_title, a_knobs, a_wrote, a_resetNote, a_reload, a_liveReload);
 		} catch (const std::exception& e) {
 			return Failed(a_folder, a_title, a_knobs, a_wrote, e.what());
 		} catch (...) {

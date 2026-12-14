@@ -35,7 +35,6 @@
 //   tests\testanima.cpp the off-game tests of AnimaMath.h
 
 #include "Plugin.h"
-#include "FloorLightFix.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
 #include "StreamRows.h"
@@ -168,16 +167,14 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	info.trampolineSize = vr          ? 0 :
 	                      !read && ae ? 0 :
 	                      !read       ? kImpactSiteBytes :
-	                      ae          ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
-	                                    kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE;
+	                      ae          ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes :
+	                                    kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes;
 	info.trampoline = info.trampolineSize > 0;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {
 		return true;
 	}
-	// installed only by the first of our mods that carries it; every later copy finds its sites taken and stands down
-	FloorLightFix::Install();
 	// the start line is the only work here that can throw (low memory): it never leaves the plugin
 	try {
 		const auto* decl = SKSE::PluginDeclaration::GetSingleton();

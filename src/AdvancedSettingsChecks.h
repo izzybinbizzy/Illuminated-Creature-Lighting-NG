@@ -320,10 +320,10 @@ namespace AdvancedSettingsChecks
 	// plugin's own folder (plugin build.py, clang check.py), so a_folder is the package's folder from there
 	template <std::size_t N>
 	inline void Shipped(Check a_check, const std::filesystem::path& a_folder, std::string_view a_title, const std::array<AdvancedSettings::Knob, N>& a_knobs,
-		std::string_view a_resetNote = {})
+		std::string_view a_resetNote = {}, bool a_liveReload = false)
 	{
 		const auto path = AdvancedSettings::MainPath(a_folder, a_title);
-		const auto want = AdvancedSettings::Text(a_title, a_knobs, AdvancedSettings::Defaults(a_knobs), a_resetNote);
+		const auto want = AdvancedSettings::Text(a_title, a_knobs, AdvancedSettings::Defaults(a_knobs), a_resetNote, a_liveReload);
 		if (Detail::EnvSet("ADVANCED_DEFAULTS_WRITE")) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);

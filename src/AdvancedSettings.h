@@ -7,7 +7,8 @@
 // carries keeps a player's own lines through updates, and its lines win - Illuminated's and RELight's way (FadeTuningText.h), after SSE
 // Display Tweaks' _custom.ini (its method only, no code of it). A plugin reads both once when the game starts. A value outside its range
 // is clamped, one that does not read keeps the value it had, a key that is no setting is named (with the setting it is most likely a
-// misspelling of), a key under an older or misspelled section is still read. Nothing here touches the game: the off-game tests run all of it.
+// misspelling of), a key under an older or misspelled section is still read. A shipped file that is there is never written again: a
+// value it lacks keeps its default and the log names it. Nothing here touches the game: the off-game tests run all of it.
 
 #pragma once
 
@@ -64,6 +65,9 @@ namespace AdvancedSettings
 		bool                     damaged{ false };     // a file with bytes that are not UTF-8 (SettingsFile's kDamaged): values used, never written
 		std::string              customText{};         // Load: the Custom file's text as this read took it (one read for its values and what it sets)
 		bool                     customRead{ false };  // ... and whether it was read (its values taken)
+		std::vector<bool>        clamped{};            // the knobs whose line was outside its range and clamped: a player's own value even
+													   // where the clamp lands on the shipped default (empty: none)
+		std::vector<std::size_t> absent{};             // ReadBytes: the knobs the text holds no line for, in the table's order
 	};
 
 	// past this many warnings one more line says the rest are not named, so a file of nonsense keeps the log short (every line is still read)
@@ -218,8 +222,8 @@ namespace AdvancedSettings
 
 	// the file's values over a_base (one per knob): sections and keys in any case, a UTF-8 mark, blank lines and notes (; or #, a whole line
 	// or after a value) passed over; a key written twice keeps its first value. A key under another section (an older file, a section
-	// renamed or misspelled) is read where it belongs when no other section has that key, named, and the file is written again; a key that
-	// is no setting is named with the setting it is most likely a misspelling of
+	// renamed or misspelled) is read where it belongs when no other section has that key, and named; a key that is no setting is named
+	// with the setting it is most likely a misspelling of
 	[[nodiscard]] inline Result ReadBytes(std::string a_bytes, std::span<const Knob> a_knobs, std::span<const float> a_base)
 	{
 		Result r{ std::vector<float>(a_base.begin(), a_base.end()), {}, 0, true };
@@ -360,11 +364,18 @@ namespace AdvancedSettings
 						Detail::Shown(k.hi, k.whole)));
 				}
 				v = std::clamp(v, k.lo, k.hi);
+				r.clamped.resize(a_knobs.size(), false);
+				r.clamped[i] = true;
 			}
 			r.values[i] = v;
 			++r.read;
 		}
-		r.complete = r.complete && std::ranges::all_of(seen, [](bool a_b) { return a_b; });
+		for (std::size_t i = 0; i < seen.size(); ++i) {
+			if (!seen[i]) {
+				r.absent.push_back(i);
+			}
+		}
+		r.complete = r.complete && r.absent.empty();
 		return r;
 	}
 
@@ -380,7 +391,28 @@ namespace AdvancedSettings
 			return r;
 		};
 		std::string bytes;
+		// a stream set to throw on failbit would throw at a clean end (read sets eofbit and failbit on the last short chunk): only a
+		// bad stream may throw while it is read, and the caller's mask comes back after
+		struct Mask
+		{
+			explicit Mask(std::istream& a_stream) :
+				in(a_stream), was(a_stream.exceptions()) {}
+			Mask(const Mask&) = delete;
+			Mask&                  operator=(const Mask&) = delete;
+			std::istream&          in;
+			std::ios_base::iostate was;
+			// the mask is set back even where the stream's end state would throw at once: that throw is the caller's mask meeting a
+			// read already judged here, and is not let out of a destructor
+			~Mask()
+			{
+				try {
+					in.exceptions(was);
+				} catch (...) {
+				}
+			}
+		} mask{ a_in };
 		try {
+			a_in.exceptions(mask.was & std::ios::badbit);
 			std::array<char, 16384> chunk{};
 			for (;;) {
 				a_in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
@@ -429,7 +461,7 @@ namespace AdvancedSettings
 		return out.empty() ? std::string("every value at its default") : "changed from the default: " + out;
 	}
 
-	// the layout's version (AdvancedLayout's title line); the reader needs none: a file that lacks a value is written again whole
+	// the layout's version (AdvancedLayout's title line); the reader needs none: a value a file lacks keeps its default
 	inline constexpr int kLayoutVersion = 1;
 
 	// the whole file through the shared layout: every knob with its value
@@ -458,13 +490,14 @@ namespace AdvancedSettings
 		return a_folder / (std::string(a_title) + " - Advanced Settings - Custom.ini");
 	}
 
-	// both files when the game starts: the shipped file, written whole (its values kept) when it is missing or lacks a value - never when it
-	// is whole, so a file a player edited stays as it is; then the player's Custom file over it, never written. a_wrote says whether the
-	// shipped file was written; a write that fails is a warning, and the values read still hold
-	// a_reload: the game is running (a reload from the menu) - a shipped file that is there is never rewritten then, so a player saving
-	// it at that moment cannot lose the save; it is written whole at the next game start
+	// both files when the game starts: the shipped file, written whole at the defaults only when it is missing - one that is there is never
+	// written again, so a player's save can never be overwritten by a rewrite of older numbers; a value it lacks keeps its default and is
+	// named. Then the player's Custom file over it, never written. a_wrote says whether the shipped file was made; a write that fails is a
+	// warning, and the values read still hold
+	// a_reload: the game is running (a reload from the menu); kept for the hosts' calls - with no rewrite of a file that is there, a reload
+	// needs no rule of its own
 	[[nodiscard]] inline Result LoadFiles(const std::filesystem::path& a_folder, std::string_view a_title, std::span<const Knob> a_knobs, bool& a_wrote,
-		std::string_view a_resetNote = {}, bool a_reload = false)
+		std::string_view a_resetNote = {}, [[maybe_unused]] bool a_reload = false)
 	{
 		a_wrote = false;
 		const auto main = MainPath(a_folder, a_title);
@@ -472,10 +505,9 @@ namespace AdvancedSettings
 		Result     r{ Defaults(a_knobs), {}, 0, false };
 		// a file that is there but cannot be read whole is never written over and none of its values is used (a damaged one's values
 		// are, SettingsFile's kDamaged): only a missing file is made
-		// the shipped file's text as read (there or not): it is written over only while it still holds that text
-		bool        mainThere = false;
-		std::string mainRead;
-		const auto  readFile = [&](const std::filesystem::path& a_path, Result& a_into) {
+		// whether the shipped file was there and read: one that is there is never written
+		bool       mainThere = false;
+		const auto readFile = [&](const std::filesystem::path& a_path, Result& a_into) {
 			std::error_code look;
 			if (!std::filesystem::exists(a_path, look) && !look) {
 				return;
@@ -493,7 +525,6 @@ namespace AdvancedSettings
 			}
 			if (a_path == main) {
 				mainThere = true;
-				mainRead = whole.text;
 			}
 			// the text Whole took is read as it is: its size was judged there, on the file's own bytes
 			auto got = ReadBytes(whole.text, a_knobs, a_into.values);
@@ -502,6 +533,14 @@ namespace AdvancedSettings
 				got.damaged = true;
 				got.warnings.push_back(std::string(whole.why) +
 									   "; its values are read, and it is not written over this session - save it again as UTF-8 text to clear this");
+			}
+			// the shipped file is never completed by a rewrite: each value it lacks is named, at the default it keeps (the Custom file
+			// lacking a value is its normal state)
+			if (a_path == main && !got.failed) {
+				for (const auto i : got.absent) {
+					const auto& k = a_knobs[i];
+					got.warnings.push_back(std::format("[{}] {} is not in the file; its default {} is used", k.section, k.key, Detail::Shown(k.def, k.whole)));
+				}
 			}
 			for (auto& w : got.warnings) {
 				a_into.warnings.push_back(a_path.filename().string() + ": " + w);
@@ -514,6 +553,12 @@ namespace AdvancedSettings
 			}
 			a_into.values = std::move(got.values);
 			a_into.read += got.read;
+			for (std::size_t i = 0; i < got.clamped.size(); ++i) {
+				if (got.clamped[i]) {
+					a_into.clamped.resize(got.clamped.size(), false);
+					a_into.clamped[i] = true;
+				}
+			}
 			a_into.damaged = a_into.damaged || got.damaged;
 			if (a_path == custom) {
 				a_into.customText = whole.text;
@@ -521,22 +566,11 @@ namespace AdvancedSettings
 			}
 		};
 		readFile(main, r);
-		// a damaged shipped file keeps its values and stays as it is: only a missing one, or a whole one that lacks a value, is written
-		if (!r.complete && !r.failed && !r.damaged) {
+		// only a missing shipped file is made, and only while it is still missing (WriteText never replaces a file that appeared since)
+		if (!mainThere && !r.failed) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
-			// a file the player saved since it was read is never written over: a missing one is made only while still missing, an
-			// incomplete one rewritten only while it still holds the text read
-			const bool same = !mainThere || [&] {
-				const auto now = SettingsFile::Whole(main);
-				return now.state != SettingsFile::State::kAbsent && !now.Unreadable() && now.text == mainRead;
-			}();
-			if (!same) {
-				r.warnings.push_back(std::format("{} changed while it was read; it is left as it is", main.filename().string()));
-			} else if (mainThere && a_reload) {
-				r.warnings.push_back(std::format("{} lacks a value; it is written whole at the next game start, not while the game runs",
-					main.filename().string()));
-			} else if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote), false, mainThere); cause != 0) {
+			if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote), false, false); cause != 0) {
 				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
 			} else {
 				a_wrote = true;

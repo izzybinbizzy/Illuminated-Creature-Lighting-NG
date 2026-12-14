@@ -56,7 +56,9 @@ namespace Plugin
 			const auto first = name == "Illuminated.dll" ? REL::Version(3, 1, 0, 0) : name == "RELightSpellLightingNG.dll" ? REL::Version(4, 1, 0, 0) :
 			                                                                                                                 REL::Version();
 			bool       old = false;
-			if (const auto module = GetModuleHandleA(name.c_str()); module && first != REL::Version()) {
+			// the Illuminated Core Framework keeps the file name Illuminated.dll and draws no beam: never an older carrier
+			if (const auto module = GetModuleHandleA(name.c_str()); module && first != REL::Version() &&
+																	!GetProcAddress(module, "IlluminatedCore_RequestPluginAPI")) {
 				std::array<wchar_t, MAX_PATH> path{};
 				if (GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0) {
 					const auto version = REL::GetFileVersion(path.data());

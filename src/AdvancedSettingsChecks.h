@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 53;
+	inline constexpr int kCount = 55;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -155,9 +155,9 @@ namespace AdvancedSettingsChecks
 			twice += "Count=4\n";
 		}
 		ADVANCED_CHECK(ReadText(twice).warnings.size() == AdvancedSettings::kMostWarnings + 1);
-		// a missing value: the rest read, the file written again
+		// a missing value: the rest read, the missing one listed (its default kept)
 		const auto part = ReadText("[Lights]\nCount=2\nSwing=0\n");
-		ADVANCED_CHECK(!part.complete && part.read == 2 && part.values[2] == 4.0f && !part.failed);
+		ADVANCED_CHECK(!part.complete && part.read == 2 && part.values[2] == 4.0f && !part.failed && part.absent == std::vector<std::size_t>{ 2 });
 		// a read that breaks off part way (a stream whose next read throws): failed, so the file is never written over and none of it is used
 		{
 			Detail::BreaksAfter broken("[Lights]\nCount=3\n");
@@ -207,8 +207,8 @@ namespace AdvancedSettingsChecks
 		ADVANCED_CHECK(AdvancedSettings::Changed(kSample, defaults) == "every value at its default");
 		ADVANCED_CHECK(AdvancedSettings::Changed(kSample, values) ==
 					   "changed from the default: [Lights] Count=9 (default 16), [Lights] Swing=0.25 (default 1), [Fade] Seconds=12.5 (default 4)");
-		// both files: the shipped one missing is written whole at the defaults; a whole one is read and left alone (a player's edit stays);
-		// one that lacks a value is written again with its values kept; the Custom file's lines win and it is never written
+		// both files: the shipped one missing is written whole at the defaults; one that is there is read and never written (a player's
+		// edit stays), a value it lacks keeps its default and is named; the Custom file's lines win and it is never written
 		// a folder this run made itself, so two runs at once never share or remove each other's files
 		std::filesystem::path dir;
 		std::random_device    seed;
@@ -233,21 +233,26 @@ namespace AdvancedSettingsChecks
 		Detail::Put(main, edited);
 		const auto again = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && again.values[2] == 12.5f && Detail::FileText(main) == edited);
-		// the shipped file sets Seconds itself (2): the Custom file's 6 still wins, and the shipped file keeps its own 2 when it is completed
+		// the shipped file sets Seconds itself (2) and lacks Swing: the Custom file's 6 still wins, Swing keeps its default and is named,
+		// and the shipped file is left exactly as it is (never completed by a rewrite, his checklist 1308)
 		Detail::Put(main, "[Lights]\nCount=3\n[Fade]\nSeconds=2\n");
 		Detail::Put(custom, "[Fade]\nSeconds=6\n[Lights]\nNope=1\n");
 		const auto mixed = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
-		const auto mainBack = ReadText(Detail::FileText(main));
-		ADVANCED_CHECK(wrote && mainBack.complete && mainBack.values[0] == 3.0f && mainBack.values[2] == 2.0f);
-		ADVANCED_CHECK(mixed.values[0] == 3.0f && mixed.values[2] == 6.0f && mixed.warnings.size() == 1 &&
+		ADVANCED_CHECK(!wrote && Detail::FileText(main) == "[Lights]\nCount=3\n[Fade]\nSeconds=2\n");
+		ADVANCED_CHECK(mixed.values[0] == 3.0f && mixed.values[1] == defaults[1] && mixed.values[2] == 6.0f && mixed.warnings.size() == 2 &&
 					   Detail::FileText(custom) == "[Fade]\nSeconds=6\n[Lights]\nNope=1\n");
+		ADVANCED_CHECK(std::ranges::count_if(mixed.warnings, [](const std::string& a_w) {
+			return a_w.find("[Lights] Swing is not in the file; its default") != std::string::npos;
+		}) == 1);
 		// the Custom file's text handed on as this read took it, so what it sets is judged on the same text as its values
 		ADVANCED_CHECK(mixed.customRead && mixed.customText == "[Fade]\nSeconds=6\n[Lights]\nNope=1\n");
-		// while the game runs an incomplete shipped file that is there is never rewritten (a save of the player's then is never lost)
+		// an incomplete shipped file is not written at a game start nor while the game runs; each value it lacks is named once
 		Detail::Put(main, "[Lights]\nCount=4\n");
-		const auto reloaded = AdvancedSettings::Load(dir, "A Mod", kSample, wrote, {}, true);
-		ADVANCED_CHECK(!wrote && reloaded.values[0] == 4.0f && Detail::FileText(main) == "[Lights]\nCount=4\n" &&
-					   std::ranges::any_of(reloaded.warnings, [](const std::string& a_w) { return a_w.find("next game start") != std::string::npos; }));
+		for (const bool reload : { false, true }) {
+			const auto reloaded = AdvancedSettings::Load(dir, "A Mod", kSample, wrote, {}, reload);
+			ADVANCED_CHECK(!wrote && reloaded.values[0] == 4.0f && Detail::FileText(main) == "[Lights]\nCount=4\n" &&
+						   std::ranges::count_if(reloaded.warnings, [](const std::string& a_w) { return a_w.find("is not in the file") != std::string::npos; }) == 2);
+		}
 		// a shipped file that is there but cannot be read (here a folder in its place): left as it is, never replaced by the defaults
 		std::filesystem::remove(main, ec);
 		std::filesystem::create_directory(main, ec);
@@ -322,13 +327,21 @@ namespace AdvancedSettingsChecks
 		if (Detail::EnvSet("ADVANCED_DEFAULTS_WRITE")) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
-			Detail::Put(path, want);
+			// written as the plugin writes it, and judged: a file that could not be written fails here, even one that already matched
+			ADVANCED_CHECK(SettingsFile::WriteText(path, want, false) == 0);
 		}
 		ADVANCED_CHECK(std::filesystem::exists(path));
-		// a Windows checkout writes the shipped file with CRLF: the line ends are taken out before the text is compared, as the menu
-		// file's check does; every other byte stays compared exactly
-		auto got = Detail::FileText(path);
-		std::erase(got, '\r');
+		// a Windows checkout writes the shipped file with CRLF: each CRLF pair becomes LF before the text is compared, as the game's
+		// reader takes line ends; a lone carriage return (inside a key) stays and fails the compare
+		const auto  raw = Detail::FileText(path);
+		std::string got;
+		got.reserve(raw.size());
+		for (std::size_t i = 0; i < raw.size(); ++i) {
+			if (raw[i] == '\r' && i + 1 < raw.size() && raw[i + 1] == '\n') {
+				continue;
+			}
+			got.push_back(raw[i]);
+		}
 		ADVANCED_CHECK(got == want);
 	}
 

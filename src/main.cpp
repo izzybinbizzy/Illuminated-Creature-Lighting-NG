@@ -34,6 +34,7 @@
 //                       DevBenchAPI.*: shared word for word with our other plugins (master: Tools\Shared Plugin Code)
 //   tests\testanima.cpp the off-game tests of AnimaMath.h
 
+#include "EngineFixesCheck.h"
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
@@ -80,6 +81,7 @@ namespace
 	{
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
+			EngineFixesCheck::Judge("Illuminated - Creature Lighting NG");
 			// the settings files are read inside SKSE's message: nothing that throws on the way (a stream, no memory) may leave it. Each
 			// file on its own, so a failed Settings.ini still lets the Advanced Settings be read; a failed one is never saved over this
 			// session (DevBench and the menu save through SaveSettings, which refuses an unread file). A log line that throws inside a catch

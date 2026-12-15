@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 56;
+	inline constexpr int kCount = 57;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -149,6 +149,9 @@ namespace AdvancedSettingsChecks
 		// too small for a float and below zero: under a range that starts at 0, so clamped and named; its positive twin is neither
 		const auto under = ReadText("[Lights]\nSwing=-1e-400\n");
 		ADVANCED_CHECK(under.values[1] == 0.0f && under.warnings.size() == 1 && tinyText.warnings.empty());
+		// just past a limit is past it, though a float rounds it onto the limit; the limit itself is not
+		const auto past = ReadText("[Lights]\nCount=32.000001\nSwing=2\n");
+		ADVANCED_CHECK(past.values[0] == 32.0f && past.values[1] == 2.0f && past.warnings.size() == 1 && past.clamped.at(0) && !past.clamped.at(1));
 		// a quote cut short ends at a whole letter: an e with an accent after 63 letters is left out whole, never half
 		const auto accent = ReadText("[Lights]\nSwing=" + std::string(63, 'a') + "\xC3\xA9x\n");
 		ADVANCED_CHECK(accent.warnings.size() == 1 && accent.warnings[0].find(std::string(63, 'a') + "...") != std::string::npos);

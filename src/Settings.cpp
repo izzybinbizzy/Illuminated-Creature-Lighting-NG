@@ -49,9 +49,9 @@ namespace Plugin
 			gDamaged = file.Damaged();
 			gSettingsWhy = file.why;
 		}
-		std::istringstream in(file.text);
-		Anima::Settings    read;
-		const auto         keys = Anima::ReadSettings(in, read);
+		auto            in = SettingsFile::Lines(file.text);
+		Anima::Settings read;
+		const auto      keys = Anima::ReadSettings(in, read);
 		{
 			std::scoped_lock l{ gLock };
 			gS = read;
@@ -202,6 +202,8 @@ namespace Plugin
 	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SaveSettings()
 	{
+		static std::mutex writing;
+		std::scoped_lock  w{ writing };  // before the look: the save ahead of this one may have just found the file unread
 		if (gUnread) {
 			static std::atomic_bool told{ false };
 			if (!told.exchange(true)) {
@@ -209,27 +211,21 @@ namespace Plugin
 			}
 			return false;
 		}
-		static std::mutex  writing;
-		std::scoped_lock   w{ writing };
 		std::ostringstream out;
 		{
 			std::scoped_lock l{ gLock };
 			Anima::WriteSettings(gS, out);
 		}
-		const std::string tmp = std::string(kPath) + ".tmp";
-		std::error_code   ec;
+		std::error_code ec;
 		std::filesystem::create_directories(std::filesystem::path(kPath).parent_path(), ec);
-		if (const int cause = SettingsFile::WriteText(tmp, out.str(), true); cause != 0) {
+		const int cause = SettingsFile::Save(kPath, out.str(), gSettingsAbsent);
+		if (cause == EEXIST) {
+			gUnread = true;
+			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", kPath);
+		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
-			std::filesystem::remove(tmp, ec);
-			return false;
 		}
-		if (std::filesystem::rename(tmp, kPath, ec); ec) {
-			SKSE::log::warn("settings: {} could not be replaced ({})", kPath, ec.message());
-			std::filesystem::remove(tmp, ec);
-			return false;
-		}
-		return true;
+		return cause == 0;
 	}
 
 	Anima::Settings SettingsNow()

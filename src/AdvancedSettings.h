@@ -96,6 +96,17 @@ namespace AdvancedSettings
 			return out;
 		}
 
+		// a float as the number its shortest text names: 0.1f is 0.1, not 0.10000000149
+		[[nodiscard]] inline double AsWritten(float a_v) noexcept
+		{
+			char   text[64]{};
+			double out = a_v;
+			if (const auto made = std::to_chars(text, text + sizeof(text), a_v); made.ec == std::errc{}) {
+				static_cast<void>(std::from_chars(text, made.ptr, out));
+			}
+			return out;
+		}
+
 		// a number as a warning shows it: the file's own way (AdvancedLayout::Number)
 		[[nodiscard]] inline std::string Shown(float a_v, bool a_whole) { return AdvancedLayout::Number(a_v, a_whole); }
 
@@ -119,8 +130,6 @@ namespace AdvancedSettings
 			return row.back();
 		}
 
-		// a key that is no setting, named; with the setting it is most likely a misspelling of (a few letters off, the nearer section first)
-		// when exactly one is nearest
 		// a text quoted from the file, cut to kMostQuoted bytes at the end of a whole UTF-8 letter (never inside one)
 		[[nodiscard]] inline std::string Quoted(std::string_view a_text)
 		{
@@ -173,6 +182,8 @@ namespace AdvancedSettings
 			return -kTenCap;
 		}
 
+		// a key that is no setting, named; with the setting it is most likely a misspelling of (a few letters off, the nearer section first)
+		// when exactly one is nearest
 		[[nodiscard]] inline std::string NoSetting(std::string_view a_shownSection, std::string_view a_section, std::string_view a_key,
 			std::span<const Knob> a_knobs)
 		{
@@ -340,37 +351,39 @@ namespace AdvancedSettings
 			if (number.size() > 1 && number.front() == '+' && (std::isdigit(static_cast<unsigned char>(number[1])) != 0 || number[1] == '.')) {
 				number.remove_prefix(1);
 			}
-			float v = 0.0f;
-			bool  underZero = false;  // a negative number too small for a float: 0 here, and still below a range that starts at 0
-			auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), v);
-			// a number past the float range is held at the nearest limit, a tiny one is 0 (the file's notes: out of range is clamped);
+			// read in double, so the range is judged on the number as written: in float 32.000001 is 32
+			double wide = 0.0;
+			bool   underZero = false;  // a negative number too small for a double: 0 here, and still below a range that starts at 0
+			auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), wide);
+			// a number past the range is held at the nearest limit, a tiny one is 0 (the file's notes: out of range is clamped);
 			// which of the two it is comes from the whole number - its first digit's place and its exponent together
 			if (ec == std::errc::result_out_of_range && end == number.data() + number.size()) {
-				const bool      tiny = Detail::TenPower(number) < 0;
-				const bool      below = !number.empty() && number.front() == '-';
-				constexpr float kMost = std::numeric_limits<float>::max();
-				v = tiny ? 0.0f : (below ? -kMost : kMost);
+				const bool       tiny = Detail::TenPower(number) < 0;
+				const bool       below = !number.empty() && number.front() == '-';
+				constexpr double kMost = std::numeric_limits<double>::max();
+				wide = tiny ? 0.0 : (below ? -kMost : kMost);
 				underZero = tiny && below;
 				ec = std::errc{};
 			}
-			if (number.empty() || ec != std::errc{} || end != number.data() + number.size() || !std::isfinite(v)) {
+			if (number.empty() || ec != std::errc{} || end != number.data() + number.size() || !std::isfinite(wide)) {
 				if (room()) {
 					warn(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, Detail::Quoted(value), Detail::Shown(r.values[i], k.whole)));
 				}
 				continue;
 			}
 			// the range is judged on the value as written: one a whole knob would round back inside it (-0.25 for 0 to 2) is still clamped,
-			// and still the player's own line
-			const bool outside = v < k.lo || v > k.hi || (underZero && k.lo >= 0.0f);
+			// and still the player's own line. A limit with no exact float (0.1) is taken as it is written
+			const double lo = Detail::AsWritten(k.lo), hi = Detail::AsWritten(k.hi);
+			const bool   outside = wide < lo || wide > hi || (underZero && lo >= 0.0);
+			float        v = static_cast<float>(std::clamp(wide, lo, hi));
 			if (k.whole) {
 				v = std::round(v);
 			}
-			if (outside || v < k.lo || v > k.hi) {
+			if (outside) {
 				if (room()) {
 					warn(std::format("[{}] {}={} is outside {} to {}; clamped", k.section, k.key, Detail::Quoted(value), Detail::Shown(k.lo, k.whole),
 						Detail::Shown(k.hi, k.whole)));
 				}
-				v = std::clamp(v, k.lo, k.hi);
 				r.clamped.resize(a_knobs.size(), false);
 				r.clamped[i] = true;
 			}

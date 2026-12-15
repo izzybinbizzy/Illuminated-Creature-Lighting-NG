@@ -25,6 +25,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -112,13 +113,18 @@ namespace SettingsFile
 			if (oddZero == 0 && evenZero >= 4 && unitAt('\0', '=')) {
 				return Order::kBig;
 			}
-			// one short line ("A=1" with no end of line): every unit a plain letter, its = between a key and a value
+			// one short line: every unit a plain letter, and an = between a key and a value ("A=1"), a section's brackets round it ("[S]") or a
+			// note's mark before it ("; x")
 			const std::size_t units = a_bytes.size() / 2;
 			const auto        inside = a_bytes.substr(2, units > 2 ? a_bytes.size() - 4 : 0);
-			if (evenZero == 0 && oddZero == units && inside.find('=') != std::string_view::npos) {
+			const auto        line = [&](std::size_t a_low) {
+				return units > 1 && (a_bytes[a_low] == ';' || a_bytes[a_low] == '#' || inside.find('=') != std::string_view::npos ||
+										(a_bytes[a_low] == '[' && a_bytes[a_bytes.size() - 2 + a_low] == ']'));
+			};
+			if (evenZero == 0 && oddZero == units && line(0)) {
 				return Order::kLittle;
 			}
-			if (oddZero == 0 && evenZero == units && inside.find('=') != std::string_view::npos) {
+			if (oddZero == 0 && evenZero == units && line(1)) {
 				return Order::kBig;
 			}
 			return Order::kNone;
@@ -321,6 +327,15 @@ namespace SettingsFile
 		}
 	}
 
+	// a text to read line by line whose failures throw: getline keeps a lack of memory to itself and answers as at the text's end, and a
+	// part read so would be saved back as the whole file
+	[[nodiscard]] inline std::istringstream Lines(const std::string& a_text)
+	{
+		std::istringstream in(a_text);
+		in.exceptions(std::ios::badbit);
+		return in;
+	}
+
 	inline constexpr std::uintmax_t kMostBytes = std::uintmax_t{ 16 } << 20;
 
 	[[nodiscard]] inline Read Whole(const std::filesystem::path& a_path)
@@ -469,7 +484,8 @@ namespace SettingsFile
 			opened = Detail::OpenNew(file, temp, a_lineEnds);
 		}
 		if (opened != 0 || !file) {
-			return opened != 0 ? opened : EIO;
+			// EEXIST says a_path itself is there: every staging name taken is another cause
+			return opened == EEXIST ? EBUSY : (opened != 0 ? opened : EIO);
 		}
 		errno = 0;
 		const bool whole = std::fwrite(a_text.data(), 1, a_text.size(), file) == a_text.size();
@@ -491,6 +507,17 @@ namespace SettingsFile
 		}
 		if (cause != 0) {
 			std::filesystem::remove(temp, ec);
+		}
+		return cause;
+	}
+
+	// a menu's save of a settings file. a_fresh: this session's read found no file there (a first start), so one there by now was made by
+	// someone else since and was never read: it is kept, and the save refused with EEXIST. The first save that lands ends that
+	[[nodiscard]] inline int Save(const std::filesystem::path& a_path, std::string_view a_text, std::atomic_bool& a_fresh)
+	{
+		const int cause = WriteText(a_path, a_text, true, !a_fresh.load(std::memory_order_relaxed));
+		if (cause == 0) {
+			a_fresh.store(false, std::memory_order_relaxed);
 		}
 		return cause;
 	}

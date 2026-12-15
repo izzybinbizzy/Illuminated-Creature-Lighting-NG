@@ -311,7 +311,7 @@ namespace ShaderText
 		std::optional<std::string_view> last;
 		std::size_t                     start = 0;
 		while (start <= a_text.size()) {
-			const auto end = a_text.find('\n', start);
+			const auto end = a_text.find_first_of("\r\n", start);  // CR alone ends a line too, as SimpleIni reads it; CR LF gives an empty one
 			const auto line = trim(a_text.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
 			if (!line.empty() && line.front() == '[') {
 				const auto close = line.find(']');

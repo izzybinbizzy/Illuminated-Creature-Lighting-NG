@@ -154,8 +154,7 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// the trampoline holds the six spell-light call sites (SpellLights.cpp; the casting art's is AE only), a splash's copy call and the
-	// store call (CreatureLights.cpp), the three part calls and the shared Floor Light Fix's (AE 2 x 14, 1.5.97
-	// its drain call alone); none on VR, where none is installed - each game asks for what it writes
+	// store call (CreatureLights.cpp) and the three part calls; none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
 	using Plugin::kAeOnlySpellSiteBytes;
 	using Plugin::kImpactSiteBytes;
@@ -184,6 +183,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		SKSE::log::info("Illuminated - Creature Lighting NG {} - creatures glow in their own light, on any lighting", ver);
 	} catch (...) {
 	}
-	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// a refused listener means no moment ever comes: the log says so rather than the plugin idling without a word
+	if (const auto* messaging = SKSE::GetMessagingInterface(); !messaging || !messaging->RegisterListener(OnMessage)) {
+		try {
+			SKSE::log::critical("SKSE's messages could not be listened to: no creature is lit this session");
+		} catch (...) {
+		}
+	}
 	return true;
 }

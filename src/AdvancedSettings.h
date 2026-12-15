@@ -491,7 +491,14 @@ namespace AdvancedSettings
 		if (!a_in.eof() || a_in.bad()) {
 			return fail("could not be read to its end");
 		}
-		return ReadBytes(std::move(bytes), a_knobs, a_base);
+		// the judging and the parsing take memory of their own: a lack of it there fails the file the same way
+		try {
+			return ReadBytes(std::move(bytes), a_knobs, a_base);
+		} catch (const std::bad_alloc&) {
+			return fail("could not be read: there was not enough memory");
+		} catch (const std::length_error&) {
+			return fail("could not be read: there was not enough memory");
+		}
 	}
 
 	[[nodiscard]] inline Result Read(std::istream& a_in, std::span<const Knob> a_knobs)

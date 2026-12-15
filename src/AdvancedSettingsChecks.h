@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 66;
+	inline constexpr int kCount = 68;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -104,6 +104,12 @@ namespace AdvancedSettingsChecks
 
 	inline void Run(Check a_check)
 	{
+		// a reset note's CR LF is one line end in the file; a lone CR stays in its line
+		const auto withNote = [](std::string_view a_note) {
+			return AdvancedSettings::Text("Sample", Detail::kSample, AdvancedSettings::Defaults(Detail::kSample), a_note, false);
+		};
+		ADVANCED_CHECK(withNote("first\r\nsecond") == withNote("first\nsecond"));
+		ADVANCED_CHECK(withNote("first\rsecond").find("first\rsecond") != std::string::npos);
 		using Detail::kSample;
 		using Detail::ReadText;
 		const auto defaults = AdvancedSettings::Defaults(kSample);

@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 68;
+	inline constexpr int kCount = 71;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -155,6 +155,16 @@ namespace AdvancedSettingsChecks
 		// too small for a float and below zero: under a range that starts at 0, so clamped and named; its positive twin is neither
 		const auto under = ReadText("[Lights]\nSwing=-1e-400\n");
 		ADVANCED_CHECK(under.values[1] == 0.0f && under.warnings.size() == 1 && tinyText.warnings.empty());
+		// ... and the same the other way round, over a range that ends at 0; 0 itself is in it
+		constexpr std::array<AdvancedSettings::Knob, 1> kUnder{ { { "Lights", "Dip", "How far it dips.", -0.5f, -1.0f, 0.0f, false, false } } };
+		const auto                                      dip = [&kUnder](const char* a_text) {
+			std::istringstream in(a_text);
+			return AdvancedSettings::Read(in, kUnder);
+		};
+		ADVANCED_CHECK(dip("[Lights]\nDip=1e-400\n").warnings.size() == 1 && dip("[Lights]\nDip=1e-400\n").clamped.at(0));
+		ADVANCED_CHECK(dip("[Lights]\nDip=0\n").warnings.empty() && dip("[Lights]\nDip=-1e-400\n").warnings.empty());
+		// every setting there and one of them no number: the read is not whole
+		ADVANCED_CHECK(dip("[Lights]\nDip=0\n").complete && !dip("[Lights]\nDip=deep\n").complete && dip("[Lights]\nDip=deep\n").absent.empty());
 		// just past a limit is past it, though a float rounds it onto the limit; the limit itself is not
 		const auto past = ReadText("[Lights]\nCount=32.000001\nSwing=2\n");
 		ADVANCED_CHECK(past.values[0] == 32.0f && past.values[1] == 2.0f && past.warnings.size() == 1 && past.clamped.at(0) && !past.clamped.at(1));
@@ -353,16 +363,19 @@ namespace AdvancedSettingsChecks
 		ADVANCED_CHECK(std::filesystem::exists(path));
 		// a Windows checkout writes the shipped file with CRLF: each CRLF pair becomes LF before the text is compared, as the game's
 		// reader takes line ends; a lone carriage return (inside a key) stays and fails the compare
-		const auto  raw = Detail::FileText(path);
-		std::string got;
-		got.reserve(raw.size());
-		for (std::size_t i = 0; i < raw.size(); ++i) {
-			if (raw[i] == '\r' && i + 1 < raw.size() && raw[i + 1] == '\n') {
-				continue;
+		// (both sides: a reset note may end in a carriage return of its own)
+		const auto plain = [](const std::string& a_raw) {
+			std::string out;
+			out.reserve(a_raw.size());
+			for (std::size_t i = 0; i < a_raw.size(); ++i) {
+				if (a_raw[i] == '\r' && i + 1 < a_raw.size() && a_raw[i + 1] == '\n') {
+					continue;
+				}
+				out.push_back(a_raw[i]);
 			}
-			got.push_back(raw[i]);
-		}
-		ADVANCED_CHECK(got == want);
+			return out;
+		};
+		ADVANCED_CHECK(plain(Detail::FileText(path)) == plain(want));
 	}
 
 #undef ADVANCED_CHECK

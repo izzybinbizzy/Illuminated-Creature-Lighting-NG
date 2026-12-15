@@ -379,6 +379,7 @@ namespace AdvancedSettings
 			// read in double, so the range is judged on the number as written: in float 32.000001 is 32
 			double wide = 0.0;
 			bool   underZero = false;  // a negative number too small for a double: 0 here, and still below a range that starts at 0
+			bool   overZero = false;   // ... a positive one, and a range that ends at 0
 			auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), wide);
 			// a number past the range is held at the nearest limit, a tiny one is 0 (the file's notes: out of range is clamped);
 			// which of the two it is comes from the whole number - its first digit's place and its exponent together
@@ -388,18 +389,20 @@ namespace AdvancedSettings
 				constexpr double kMost = std::numeric_limits<double>::max();
 				wide = tiny ? 0.0 : (below ? -kMost : kMost);
 				underZero = tiny && below;
+				overZero = tiny && !below;
 				ec = std::errc{};
 			}
 			if (number.empty() || ec != std::errc{} || end != number.data() + number.size() || !std::isfinite(wide)) {
 				if (room()) {
 					warn(std::format("[{}] {}={} is not a number; {} stays", k.section, k.key, Detail::Quoted(value), Detail::Shown(r.values[i], k.whole)));
 				}
+				r.complete = false;
 				continue;
 			}
 			// the range is judged on the value as written: one a whole knob would round back inside it (-0.25 for 0 to 2) is still clamped,
 			// and still the player's own line. A limit with no exact float (0.1) is taken as it is written
 			const double lo = Detail::AsWritten(k.lo), hi = Detail::AsWritten(k.hi);
-			const bool   outside = wide < lo || wide > hi || (underZero && lo >= 0.0) || (wide == lo && lo != 0.0 && Detail::AgainstLimit(number, k.lo) < 0) ||
+			const bool   outside = wide < lo || wide > hi || (underZero && lo >= 0.0) || (overZero && hi <= 0.0) || (wide == lo && lo != 0.0 && Detail::AgainstLimit(number, k.lo) < 0) ||
 			                       (wide == hi && hi != 0.0 && Detail::AgainstLimit(number, k.hi) > 0);
 			float        v = static_cast<float>(std::clamp(wide, lo, hi));
 			if (k.whole) {

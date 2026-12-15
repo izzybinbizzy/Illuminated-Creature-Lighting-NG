@@ -156,6 +156,27 @@ namespace GameLighting
 			return Read::kWhole;
 		}
 
+		// the start of a file another program may still be writing (Community Shaders' log): its first a_most bytes, a last line cut
+		// there left out; nothing when it cannot be opened or read
+		[[nodiscard]] inline std::optional<std::string> ReadHead(const std::filesystem::path& a_file, std::size_t a_most)
+		{
+			std::ifstream in{ a_file, std::ios::binary };
+			if (!in) {
+				return std::nullopt;
+			}
+			std::string text(a_most, '\0');
+			in.read(text.data(), static_cast<std::streamsize>(text.size()));
+			if (in.bad()) {
+				return std::nullopt;
+			}
+			text.resize(static_cast<std::size_t>(in.gcount()));
+			if (text.size() == a_most) {
+				const auto lastEnd = text.rfind('\n');
+				text.resize(lastEnd == std::string::npos ? 0 : lastEnd + 1);
+			}
+			return text;
+		}
+
 		// false when the file is not there; nullopt when it is there but could not be read
 		[[nodiscard]] inline std::optional<bool> FileNames(const std::filesystem::path& a_file, std::string_view a_word)
 		{
@@ -215,8 +236,9 @@ namespace GameLighting
 		}
 	}
 
-	// once, at data load, on the main thread
-	[[nodiscard]] inline Found Read()
+	// once, at data load, on the main thread. a_csLog: Community Shaders' log of this session (CommunityShaders.log in the SKSE log
+	// folder), its own word on whether it loaded the 1.4.6 inverse-square add-on; empty: the files alone judge it
+	[[nodiscard]] inline Found Read(const std::filesystem::path& a_csLog)
 	{
 		Found           out;
 		std::error_code rootError;
@@ -235,11 +257,19 @@ namespace GameLighting
 				const auto  read = Detail::ReadWhole(addOn, text);
 				// a file with no code draws nothing: no add-on (empty, a UTF-8 mark alone, only comments, include guards or a branch the
 				// compiler leaves out); one that only includes its implementation has code
-				// ... and loaded by Community Shaders: its feature file there (no feature loads without its .ini in Shaders\Features) and
-				// not switched off at boot - one it does not load leaves Light Limit Fix on its linear path
-				const bool code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
-				const bool feature = Detail::There(root / "Data/Shaders/Features/InverseSquareLighting.ini", shaderUnread);
-				out.shaderAddOnOff = code && (!feature || Detail::DisabledAtBoot(root, "InverseSquareLighting"));
+				// ... and loaded by Community Shaders - one it does not load leaves Light Limit Fix on its linear path. Its own log of this
+				// session says so first (ShaderText::AddOnLoadedPerLog, its first MiB: the feature lines come at its plugin load); a log that
+				// says neither leaves it to the files: the feature's .ini in Shaders\Features at a version it loads, and not switched off at boot
+				const bool  code = read == Detail::Read::kWhole && ShaderText::HasCode(text);
+				const auto  head = a_csLog.empty() ? std::nullopt : Detail::ReadHead(a_csLog, std::size_t{ 1 } << 20);
+				const auto  perLog = head ? ShaderText::AddOnLoadedPerLog(*head) : std::nullopt;
+				std::string ini;
+				const auto  iniRead = Detail::ReadWhole(root / "Data/Shaders/Features/InverseSquareLighting.ini", ini);
+				shaderUnread = shaderUnread || iniRead == Detail::Read::kUnread;
+				const bool loaded = perLog ? *perLog :
+				                             iniRead == Detail::Read::kWhole && ShaderText::FeatureIniLoads(ini) &&
+				                                 !Detail::DisabledAtBoot(root, "InverseSquareLighting");
+				out.shaderAddOnOff = code && !loaded;
 				out.shaderAddOn = code && !out.shaderAddOnOff;
 				shaderUnread = shaderUnread || read == Detail::Read::kUnread;
 			}
@@ -260,6 +290,9 @@ namespace GameLighting
 		return out;
 	}
 
+	// the files alone judge the add-on (a carrier that hands no log)
+	[[nodiscard]] inline Found Read() { return Read(std::filesystem::path{}); }
+
 	// what every carrier logs: one info line and its warnings (written by the carrier's own log, so this header needs none)
 	struct Lines
 	{
@@ -279,7 +312,7 @@ namespace GameLighting
 			"ENB settings in the game folder {}{}); lights drawn {}",
 			Name(a_found.lighting), a_found.communityShaders ? "loaded" : "not loaded",
 			a_found.shaderAddOn ? "installed" :
-								  (a_found.shaderAddOnOff ? "installed but not loaded (its feature file is missing or it is switched off at boot)" : "not installed"),
+								  (a_found.shaderAddOnOff ? "installed but not loaded by Community Shaders (its log, or its feature file and boot switch)" : "not installed"),
 			addOnLeft ? " - left over, not used" : "", a_found.shaderInLightLimitFix ? "yes" : "no", llfLeft ? " - left over, not used" : "",
 			a_found.enb ? "yes" : "no",
 			a_found.enbFilesLeft ? "yes" : "no", enbLeft ? " - left over, not used" : "", a_found.inverseSquare ? "inverse square" : "plain");

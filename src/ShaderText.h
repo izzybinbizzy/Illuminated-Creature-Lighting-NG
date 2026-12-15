@@ -1,12 +1,15 @@
 // What a shader file's code holds, read the way the shader compiler reads it (master: Tools\Shared Plugin Code, every copy kept equal
-// by shared code sync.py). Game-free: ShaderTextChecks.h runs it off the game.
+// by shared code sync.py), and Community Shaders' own word on loading its add-on. Game-free: ShaderTextChecks.h runs it off the game.
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE.
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -255,5 +258,100 @@ namespace ShaderText
 			}
 		}
 		return false;
+	}
+
+	// the version Community Shaders 1.4.6 ships its inverse-square add-on at: the oldest it loads (its FEATURE_MINIMAL_VERSIONS)
+	inline constexpr std::array<unsigned, 4> kAddOnMinimal{ 1, 1, 0, 0 };
+
+	// a feature version as Community Shaders reads it ("1-1-0", dashes or dots, up to four whole numbers); nothing when it is no
+	// such number, which it refuses
+	[[nodiscard]] inline std::optional<std::array<unsigned, 4>> FeatureVersion(std::string_view a_text)
+	{
+		std::array<unsigned, 4> out{};
+		std::size_t             part = 0;
+		bool                    digit = false;
+		for (const char c : a_text) {
+			if (c >= '0' && c <= '9') {
+				if (out[part] > 99999) {
+					return std::nullopt;
+				}
+				out[part] = out[part] * 10 + static_cast<unsigned>(c - '0');
+				digit = true;
+			} else if ((c == '-' || c == '.') && digit && part + 1 < out.size()) {
+				++part;
+				digit = false;
+			} else {
+				return std::nullopt;
+			}
+		}
+		return digit ? std::optional(out) : std::nullopt;
+	}
+
+	// Community Shaders 1.4.6 loads a feature only when its .ini in Shaders\Features names its version under [Info], one it can read
+	// and no older than the one it ships (Feature::Load, read in its source): whether this text does, any case, as its ini reader
+	// takes it
+	[[nodiscard]] inline bool FeatureIniLoads(std::string_view a_text, const std::array<unsigned, 4>& a_minimal = kAddOnMinimal)
+	{
+		const auto trim = [](std::string_view a_s) {
+			const auto first = a_s.find_first_not_of(" \t\r\f\v");
+			if (first == std::string_view::npos) {
+				return std::string_view{};
+			}
+			return a_s.substr(first, a_s.find_last_not_of(" \t\r\f\v") - first + 1);
+		};
+		const auto same = [](std::string_view a_a, std::string_view a_b) {
+			return a_a.size() == a_b.size() && std::equal(a_a.begin(), a_a.end(), a_b.begin(), [](char a_x, char a_y) {
+				return std::tolower(static_cast<unsigned char>(a_x)) == std::tolower(static_cast<unsigned char>(a_y));
+			});
+		};
+		if (a_text.starts_with("\xEF\xBB\xBF")) {
+			a_text.remove_prefix(3);
+		}
+		bool        info = false;
+		std::size_t start = 0;
+		while (start <= a_text.size()) {
+			const auto end = a_text.find('\n', start);
+			const auto line = trim(a_text.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start));
+			if (!line.empty() && line.front() == '[') {
+				const auto close = line.find(']');
+				info = close != std::string_view::npos && same(trim(line.substr(1, close - 1)), "Info");
+			} else if (info && !line.empty() && line.front() != ';' && line.front() != '#') {
+				const auto equals = line.find('=');
+				if (equals != std::string_view::npos && same(trim(line.substr(0, equals)), "Version")) {
+					// the first Version of [Info] is the one read: a version it cannot read, or an older one, does not load
+					const auto version = FeatureVersion(trim(line.substr(equals + 1)));
+					return version && *version >= a_minimal;
+				}
+			}
+			if (end == std::string_view::npos) {
+				break;
+			}
+			start = end + 1;
+		}
+		return false;
+	}
+
+	// Community Shaders' own word on its inverse-square add-on this session, from its log: it loads its features at its own plugin
+	// load, before any data load, a line each. True: "InverseSquareLighting.ini <version> successfully loaded". False: a line naming
+	// the feature without that (its file missing, too old, obsolete), or its feature lines with none for it (switched off at boot,
+	// by the player's settings or an override file). Nothing: the log says neither (not there, or kept at another level)
+	[[nodiscard]] inline std::optional<bool> AddOnLoadedPerLog(std::string_view a_log)
+	{
+		bool        named = false, features = false;
+		std::size_t start = 0;
+		while (start <= a_log.size()) {
+			const auto end = a_log.find('\n', start);
+			const auto line = a_log.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
+			if (line.find("InverseSquareLighting.ini") != std::string_view::npos && line.find("successfully loaded") != std::string_view::npos) {
+				return true;
+			}
+			named = named || line.find("InverseSquareLighting") != std::string_view::npos;
+			features = features || line.find("Loading Feature") != std::string_view::npos;
+			if (end == std::string_view::npos) {
+				break;
+			}
+			start = end + 1;
+		}
+		return named || features ? std::optional<bool>(false) : std::nullopt;
 	}
 }

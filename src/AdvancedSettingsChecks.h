@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 57;
+	inline constexpr int kCount = 66;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -152,6 +152,14 @@ namespace AdvancedSettingsChecks
 		// just past a limit is past it, though a float rounds it onto the limit; the limit itself is not
 		const auto past = ReadText("[Lights]\nCount=32.000001\nSwing=2\n");
 		ADVANCED_CHECK(past.values[0] == 32.0f && past.values[1] == 2.0f && past.warnings.size() == 1 && past.clamped.at(0) && !past.clamped.at(1));
+		// also when the number is so close that it reads as the limit: over and under it named, the limit written any way not
+		const auto onto = ReadText("[Lights]\nSwing=2.0000000000000001\n");
+		ADVANCED_CHECK(onto.values[1] == 2.0f && onto.warnings.size() == 1 && onto.clamped.at(1));
+		for (const char* exact : { "2", "2.000", "+2", "0.2e1", "20e-1", "1.9999999999999999999" }) {
+			ADVANCED_CHECK(ReadText("[Lights]\nSwing=" + std::string(exact) + "\n").warnings.empty());
+		}
+		ADVANCED_CHECK(AdvancedSettings::Detail::AgainstLimit("0.99999999999999999999", 1.0f) < 0 && AdvancedSettings::Detail::AgainstLimit("-1.00000000000000000001", -1.0f) < 0);
+		ADVANCED_CHECK(AdvancedSettings::Detail::AgainstLimit("1.00", 1.0f) == 0 && AdvancedSettings::Detail::AgainstLimit("0.1", 0.1f) == 0);
 		// a quote cut short ends at a whole letter: an e with an accent after 63 letters is left out whole, never half
 		const auto accent = ReadText("[Lights]\nSwing=" + std::string(63, 'a') + "\xC3\xA9x\n");
 		ADVANCED_CHECK(accent.warnings.size() == 1 && accent.warnings[0].find(std::string(63, 'a') + "...") != std::string::npos);

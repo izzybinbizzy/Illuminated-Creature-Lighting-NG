@@ -182,6 +182,31 @@ namespace AdvancedSettings
 			return -kTenCap;
 		}
 
+		// a number that reads as a limit, as it was written against that limit: below 0 under it, 0 the limit itself, above 0 over it (a limit
+		// other than 0, so both have the same sign)
+		[[nodiscard]] inline int AgainstLimit(std::string_view a_number, float a_limit)
+		{
+			char       text[64]{};
+			const auto made = std::to_chars(text, text + sizeof(text), a_limit);
+			if (made.ec != std::errc{}) {
+				return 0;
+			}
+			const std::string_view limit(text, static_cast<std::size_t>(made.ptr - text));
+			const auto             digits = [](std::string_view a_n) {
+				std::string out;
+				for (const char c : a_n.substr(0, a_n.find_first_of("eE"))) {
+					if (c >= '0' && c <= '9' && !(out.empty() && c == '0')) {
+						out += c;
+					}
+				}
+				out.erase(out.find_last_not_of('0') + 1);
+				return out;
+			};
+			const auto power = TenPower(a_number), limitPower = TenPower(limit);
+			const int  size = power != limitPower ? (power < limitPower ? -1 : 1) : digits(a_number).compare(digits(limit));
+			return a_limit < 0.0f ? -size : size;
+		}
+
 		// a key that is no setting, named; with the setting it is most likely a misspelling of (a few letters off, the nearer section first)
 		// when exactly one is nearest
 		[[nodiscard]] inline std::string NoSetting(std::string_view a_shownSection, std::string_view a_section, std::string_view a_key,
@@ -374,7 +399,8 @@ namespace AdvancedSettings
 			// the range is judged on the value as written: one a whole knob would round back inside it (-0.25 for 0 to 2) is still clamped,
 			// and still the player's own line. A limit with no exact float (0.1) is taken as it is written
 			const double lo = Detail::AsWritten(k.lo), hi = Detail::AsWritten(k.hi);
-			const bool   outside = wide < lo || wide > hi || (underZero && lo >= 0.0);
+			const bool   outside = wide < lo || wide > hi || (underZero && lo >= 0.0) || (wide == lo && lo != 0.0 && Detail::AgainstLimit(number, k.lo) < 0) ||
+			                       (wide == hi && hi != 0.0 && Detail::AgainstLimit(number, k.hi) > 0);
 			float        v = static_cast<float>(std::clamp(wide, lo, hi));
 			if (k.whole) {
 				v = std::round(v);
@@ -600,10 +626,11 @@ namespace AdvancedSettings
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
 			const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote, a_liveReload), false, false);
-			if (cause == EEXIST) {
-				readFile(main, r);  // it appeared since the look: its values count this session too
-			} else if (cause != 0) {
-				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
+			if (cause != 0) {
+				readFile(main, r);  // one that appeared since the look counts this session too, whatever stopped ours
+				if (!mainThere && !r.failed) {
+					r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
+				}
 			} else {
 				a_wrote = true;
 			}

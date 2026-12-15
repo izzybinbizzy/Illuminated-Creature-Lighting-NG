@@ -218,7 +218,7 @@ namespace Plugin
 		}
 		std::error_code ec;
 		std::filesystem::create_directories(std::filesystem::path(kPath).parent_path(), ec);
-		const int cause = SettingsFile::Save(kPath, out.str(), gSettingsAbsent);
+		const int cause = SettingsFile::Save(kPath, out, gSettingsAbsent);
 		if (cause == EEXIST) {
 			gUnread = true;
 			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", kPath);

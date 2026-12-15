@@ -22,6 +22,7 @@ namespace Plugin
 		std::atomic_bool         gAdvancedDamaged{ false };    // an Advanced Settings file was read with a few letters that are not UTF-8 (cleared when its values go unused)
 		std::atomic_bool         gAdvancedNoneUsed{ false };   // set once at kPostLoad when no Advanced value was taken (a throw before it)
 		std::string              gUnreadFiles;                 // the files not read whole, by name, written once before gAdvancedUnread
+		std::atomic_bool         gSettingsAbsent{ false };     // the load itself saw no Settings.ini (a first start)
 		std::atomic_bool         gSettingsTaken{ false };      // gS took the file's values (a failure after that leaves them read, not held)
 		std::atomic_bool         gAdvancedTaken{ false };      // gTuning took the Advanced Settings' values (likewise)
 		std::string_view         gSettingsWhy;                 // why Settings.ini was not read whole (a fixed text), kept before its values are taken
@@ -42,6 +43,7 @@ namespace Plugin
 		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
 		// never written over
 		const auto file = SettingsFile::Whole(kPath);
+		gSettingsAbsent = file.state == SettingsFile::State::kAbsent;
 		if (file.Unreadable()) {
 			gUnread = true;
 			gDamaged = file.Damaged();
@@ -111,7 +113,7 @@ namespace Plugin
 			SKSE::log::warn("advanced settings: {}", warning);
 		}
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, Anima::kAdvancedKnobs.size(), folder.string(),
-			wrote ? "; the file was missing a value and was written whole" : "");
+			wrote ? "; there was no file, so one was written at the defaults" : "");
 		SKSE::log::info("advanced settings: {}", AdvancedSettings::Changed(Anima::kAdvancedKnobs, r.values));
 	}
 
@@ -125,15 +127,11 @@ namespace Plugin
 				return gSettingsWhy.empty() ? "the file was not read whole before it, so it is not saved over this session (the menu says so)" :
 				                              "the file was not read whole before it, so it is not saved over this session (the log names its cause)";
 			}
-			return "its settings were read whole (only their log lines failed)";
+			return "the values it had taken stay in use (only the log lines after failed)";
 		}
-		// a file that is not there holds nothing to keep (a first start): saving stays open. One that cannot even be looked at counts as there
-		bool there = true;
-		try {
-			std::error_code ec;
-			there = std::filesystem::exists(kPath, ec) || ec;
-		} catch (...) {
-		}
+		// a file the load itself found not there holds nothing to keep (a first start): saving stays open. Never a new look: a file an
+		// editor moved aside for a moment would read as gone and be saved over
+		const bool there = !gSettingsAbsent.load(std::memory_order_relaxed);
 		// the values are not used: a damaged file's "its readable values are used" no longer holds
 		gDamaged.store(false, std::memory_order_relaxed);
 		// a file already held (it could not be read) stays held even if it is gone by now: every save this session is refused

@@ -32,6 +32,7 @@
 #include <utility>
 #ifdef _WIN32
 #	include <process.h>
+#	include <share.h>
 #else
 #	include <unistd.h>
 #endif
@@ -109,6 +110,15 @@ namespace SettingsFile
 				return Order::kLittle;
 			}
 			if (oddZero == 0 && evenZero >= 4 && unitAt('\0', '=')) {
+				return Order::kBig;
+			}
+			// one short line ("A=1" with no end of line): every unit a plain letter, its = between a key and a value
+			const std::size_t units = a_bytes.size() / 2;
+			const auto        inside = a_bytes.substr(2, units > 2 ? a_bytes.size() - 4 : 0);
+			if (evenZero == 0 && oddZero == units && inside.find('=') != std::string_view::npos) {
+				return Order::kLittle;
+			}
+			if (oddZero == 0 && evenZero == units && inside.find('=') != std::string_view::npos) {
 				return Order::kBig;
 			}
 			return Order::kNone;
@@ -340,7 +350,9 @@ namespace SettingsFile
 		// the C runtime's own file: ferror tells a read error from the file's end, where a stream's eof answers both alike
 		std::FILE* opened = nullptr;
 #ifdef _WIN32
-		const bool openFailed = _wfopen_s(&opened, a_path.c_str(), L"rb") != 0 || !opened;
+		// shared with a program that still writes it, as a stream opens a file: _wfopen_s refuses one an editor holds open for writing
+		opened = _wfsopen(a_path.c_str(), L"rb", _SH_DENYNO);
+		const bool openFailed = !opened;
 #else
 		opened = std::fopen(a_path.c_str(), "rb");
 		const bool openFailed = !opened;
@@ -416,7 +428,10 @@ namespace SettingsFile
 			if (::link(a_from.c_str(), a_to.c_str()) != 0) {
 				return errno != 0 ? errno : EIO;
 			}
-			::unlink(a_from.c_str());
+			if (::unlink(a_from.c_str()) != 0) {
+				// the new file is in place: only its staging name is left over, so this is no failed write
+				std::fprintf(stderr, "the staging file %s could not be removed\n", a_from.c_str());
+			}
 #endif
 			return 0;
 		}

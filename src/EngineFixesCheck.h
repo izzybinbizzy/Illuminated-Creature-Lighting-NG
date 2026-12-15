@@ -23,7 +23,7 @@ namespace EngineFixesCheck
 				SKSE::log::error("{}: Engine Fixes NG {} is older than 7.17.0 - update it (Nexus 62089); older versions leave a removed light on the floors and walls it lit",
 					a_mod, version->string("."));
 			} else {
-				SKSE::log::info("{}: Engine Fixes NG {} is loaded (it clears removed lights from floors and walls)", a_mod, version->string("."));
+				SKSE::log::info("{}: Engine Fixes NG {} is loaded (its bRemovedLightSurfaceLists, on by default, clears removed lights from floors and walls)", a_mod, version->string("."));
 			}
 		} catch (...) {
 		}

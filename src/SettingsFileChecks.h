@@ -17,7 +17,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 38;
+	inline constexpr int kCount = 41;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -41,6 +41,15 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("[S]\nA=1\0", 8)).Unreadable());
 		// one stray zero in a short file is no UTF-16: never read as text that a save could replace
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string(";ab\0", 4)).state != State::kRead);
+		// one short line as UTF-16 with no mark and no end of line, in either byte order, is read
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("A\0=\0"
+														   "1\0",
+												   6))
+							   .text == "A=1");
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\0A\0=\0"
+														   "1",
+												   6))
+							   .text == "A=1");
 		// a UTF-8 mark is read; a letter past ASCII and a pair past the first plane come out as UTF-8
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\nA=1").state == State::kRead);
 		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xFF\xFE\xE9\0", 4)).text == "\xC3\xA9");
@@ -91,6 +100,11 @@ namespace SettingsFileChecks
 		}
 		const auto plain = SettingsFile::Whole(folder / "plain.ini");
 		SETTINGSFILE_CHECK(plain.state == State::kRead && plain.text == "[Settings]\nA=1\n");
+		{
+			// a program that still holds the file open for writing (an editor) does not keep it from being read
+			std::ofstream held(folder / "plain.ini", std::ios::binary | std::ios::app);
+			SETTINGSFILE_CHECK(held && SettingsFile::Whole(folder / "plain.ini").text == "[Settings]\nA=1\n");
+		}
 		{
 			std::ofstream out(folder / "wide.ini", std::ios::binary);
 			out.write("\xFF\xFE[\0S\0]\0", 8);

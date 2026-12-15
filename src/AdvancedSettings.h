@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cerrno>
 #include <array>
 #include <limits>
 #include <cctype>
@@ -340,6 +341,7 @@ namespace AdvancedSettings
 				number.remove_prefix(1);
 			}
 			float v = 0.0f;
+			bool  underZero = false;  // a negative number too small for a float: 0 here, and still below a range that starts at 0
 			auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), v);
 			// a number past the float range is held at the nearest limit, a tiny one is 0 (the file's notes: out of range is clamped);
 			// which of the two it is comes from the whole number - its first digit's place and its exponent together
@@ -348,6 +350,7 @@ namespace AdvancedSettings
 				const bool      below = !number.empty() && number.front() == '-';
 				constexpr float kMost = std::numeric_limits<float>::max();
 				v = tiny ? 0.0f : (below ? -kMost : kMost);
+				underZero = tiny && below;
 				ec = std::errc{};
 			}
 			if (number.empty() || ec != std::errc{} || end != number.data() + number.size() || !std::isfinite(v)) {
@@ -358,7 +361,7 @@ namespace AdvancedSettings
 			}
 			// the range is judged on the value as written: one a whole knob would round back inside it (-0.25 for 0 to 2) is still clamped,
 			// and still the player's own line
-			const bool outside = v < k.lo || v > k.hi;
+			const bool outside = v < k.lo || v > k.hi || (underZero && k.lo >= 0.0f);
 			if (k.whole) {
 				v = std::round(v);
 			}
@@ -552,7 +555,7 @@ namespace AdvancedSettings
 			if (a_path == main && !got.failed) {
 				for (const auto i : got.absent) {
 					const auto& k = a_knobs[i];
-					got.warnings.push_back(std::format("[{}] {} is not in the file; its default {} is used", k.section, k.key, Detail::Shown(k.def, k.whole)));
+					got.warnings.push_back(std::format("[{}] {} is not in the file; its default {} is used unless the Custom file sets it", k.section, k.key, Detail::Shown(k.def, k.whole)));
 				}
 			}
 			for (auto& w : got.warnings) {
@@ -583,7 +586,10 @@ namespace AdvancedSettings
 		if (!mainThere && !r.failed) {
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
-			if (const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote, a_liveReload), false, false); cause != 0) {
+			const int cause = SettingsFile::WriteText(main, Text(a_title, a_knobs, r.values, a_resetNote, a_liveReload), false, false);
+			if (cause == EEXIST) {
+				readFile(main, r);  // it appeared since the look: its values count this session too
+			} else if (cause != 0) {
 				r.warnings.push_back(std::format("{} could not be written ({})", main.string(), SettingsFile::Cause(cause)));
 			} else {
 				a_wrote = true;
@@ -618,10 +624,14 @@ namespace AdvancedSettings
 			std::error_code ec;
 			const auto      main = MainPath(a_folder, a_title);
 			const auto      custom = CustomPath(a_folder, a_title);
-			if (!a_wrote && std::filesystem::exists(main, ec)) {
+			// there as readFile judges it: a link whose target is gone and a file that cannot be looked at count
+			const auto there = [&ec](const std::filesystem::path& a_path) {
+				return std::filesystem::exists(a_path, ec) || ec || std::filesystem::is_symlink(std::filesystem::symlink_status(a_path, ec));
+			};
+			if (!a_wrote && there(main)) {
 				r.unread.push_back(main.filename().string());
 			}
-			if (std::filesystem::exists(custom, ec)) {
+			if (there(custom)) {
 				r.unread.push_back(custom.filename().string());
 			}
 		} catch (...) {

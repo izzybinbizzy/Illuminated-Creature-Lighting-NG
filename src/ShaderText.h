@@ -335,8 +335,9 @@ namespace ShaderText
 	// Community Shaders' own word on its inverse-square add-on this session, from its log: it loads its features at its own plugin
 	// load, before any data load, a line each. True: "InverseSquareLighting.ini <version> successfully loaded". False: a line naming
 	// the feature without that (its file missing, too old, obsolete), or its feature lines with none for it (switched off at boot,
-	// by the player's settings or an override file). Nothing: the log says neither (not there, or kept at another level)
-	[[nodiscard]] inline std::optional<bool> AddOnLoadedPerLog(std::string_view a_log)
+	// by the player's settings or an override file). Nothing: the log says neither (not there, or kept at another level), or a_cut: only
+	// its start was read, and the feature's line may stand past it
+	[[nodiscard]] inline std::optional<bool> AddOnLoadedPerLog(std::string_view a_log, bool a_cut = false)
 	{
 		bool        named = false, features = false;
 		std::size_t start = 0;
@@ -353,6 +354,6 @@ namespace ShaderText
 			}
 			start = end + 1;
 		}
-		return named || features ? std::optional<bool>(false) : std::nullopt;
+		return (named || features) && !a_cut ? std::optional<bool>(false) : std::nullopt;
 	}
 }

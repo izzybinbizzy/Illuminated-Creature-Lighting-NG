@@ -690,6 +690,7 @@ namespace Plugin
 					if (!light) {
 						continue;
 					}
+					const RE::NiPointer<RE::NiPointLight> hold(light);  // a refused shadow light is let go by Hang; the plain one after it is the same light
 					light->name = kName;
 					light->local.translate = { p.x, p.y, p.z };
 					light->GetLightRuntimeData().radius.x = -1.0f;  // the clone's own may equal ours: Dress attenuates it at once
@@ -774,7 +775,8 @@ namespace Plugin
 			auto*      scene = LightKit::Scene();
 			RE::FormID best = 0;
 			float      nearest = kCasterReach;
-			const bool wanted = a_s.shadows && !ShadowSystem() && player && scene;
+			// none on VR: the step that hides the plain light beside the caster is not there (InstallLights), so both would shine
+			const bool wanted = a_s.shadows && !ShadowSystem() && !REL::Module::IsVR() && player && scene;
 			if (wanted) {
 				const auto her = player->GetPosition();
 				for (const auto& [id, lit] : gLit) {
@@ -1965,6 +1967,10 @@ namespace Plugin
 					static_cast<void>(Later("shader settings", []() {
 						if (ShadowSystemSwitchedOff() && !NothingLit()) {
 							HangAgain();
+							// it takes the art lights out as well: made again on the art still playing, as behind a loading screen
+							LightArt({}, true);
+							RearmArt();
+							LookAtEveryone();
 						}
 					}));
 				}

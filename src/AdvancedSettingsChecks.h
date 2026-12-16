@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 71;
+	inline constexpr int kCount = 74;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -163,6 +163,13 @@ namespace AdvancedSettingsChecks
 		};
 		ADVANCED_CHECK(dip("[Lights]\nDip=1e-400\n").warnings.size() == 1 && dip("[Lights]\nDip=1e-400\n").clamped.at(0));
 		ADVANCED_CHECK(dip("[Lights]\nDip=0\n").warnings.empty() && dip("[Lights]\nDip=-1e-400\n").warnings.empty());
+		// a whole value just under a half rounds down, as it is written
+		ADVANCED_CHECK(ReadText("[Lights]\nCount=7.4999997615814208\n").values[0] == 7.0f && ReadText("[Lights]\nCount=7.5\n").values[0] == 8.0f);
+		// a whole limit past a float's whole numbers: the value the file writes for it is inside, one less is not
+		constexpr std::array<AdvancedSettings::Knob, 1> kHuge{ { { "Lights", "Huge", "A very large count.", 1e12f, 1e12f, 2e12f, true, false } } };
+		std::istringstream                              atLimit("[Lights]\nHuge=999999995904\n"), underLimit("[Lights]\nHuge=999999995903\n");
+		ADVANCED_CHECK(AdvancedSettings::Read(atLimit, kHuge).warnings.empty());
+		ADVANCED_CHECK(AdvancedSettings::Read(underLimit, kHuge).warnings.size() == 1);
 		// every setting there and one of them no number: the read is not whole
 		ADVANCED_CHECK(dip("[Lights]\nDip=0\n").complete && !dip("[Lights]\nDip=deep\n").complete && dip("[Lights]\nDip=deep\n").absent.empty());
 		// just past a limit is past it, though a float rounds it onto the limit; the limit itself is not

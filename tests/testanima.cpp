@@ -300,6 +300,7 @@ namespace
 		s.natural = true;
 		s.brightness = 150;
 		s.reach = 75;
+		s.shadows = false;
 		s.flicker = false;
 		s.theirs = { true, false, true, false };
 		s.extras[0] = false;
@@ -308,8 +309,8 @@ namespace
 		std::istringstream in(out.str());
 		Anima::Settings    r;
 		const auto         keys = Anima::ReadSettings(in, r);
-		CHECK(keys == 15 + Anima::kOthers + Anima::kExtraCount + Anima::kPickCount);
-		CHECK(!r.on && !r.kinds[2] && r.kinds[1] && r.natural && r.brightness == 150 && r.reach == 75 && !r.flicker && r.deathFade);
+		CHECK(keys == 16 + Anima::kOthers + Anima::kExtraCount + Anima::kPickCount);
+		CHECK(!r.on && !r.kinds[2] && r.kinds[1] && r.natural && r.brightness == 150 && r.reach == 75 && !r.shadows && d.shadows && !r.flicker && r.deathFade);
 		CHECK(r.theirs[0] && !r.theirs[1] && r.theirs[2] && !r.theirs[3]);
 		CHECK(!r.extras[0]);                                                   // a light of its own switch keeps its off through the file
 		CHECK(std::ranges::all_of(d.extras, [](bool a_on) { return a_on; }));  // every such light is on by default

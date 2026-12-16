@@ -25,6 +25,7 @@ namespace Plugin
 		std::atomic<Lighting> gFound{ Lighting::kVanilla };
 		std::atomic<bool>     gLightLimitFix{ false };  // CommunityShaders.dll loaded: Light Limit Fix reads every light's first words
 		std::atomic<bool>     gInverseSquare{ false };  // ... and a shader of it draws inverse square
+		std::atomic<bool>     gShadowSystem{ false };   // ... and it gives many lights a shadow of their own
 	}
 
 	void ReadLighting()
@@ -34,6 +35,7 @@ namespace Plugin
 		const auto found = GameLighting::Read(logs ? *logs / "CommunityShaders.log" : std::filesystem::path{});
 		gLightLimitFix = found.communityShaders;
 		gInverseSquare = found.inverseSquare;
+		gShadowSystem = found.shadowSystem;
 		gFound = static_cast<Lighting>(found.lighting);
 		const auto lines = GameLighting::Describe(found);
 		SKSE::log::info("{}", lines.info);
@@ -62,18 +64,26 @@ namespace Plugin
 		return gLightLimitFix.load();
 	}
 
-	// the optional Bottled Shaders Shadows download is only this marker file: with it a creature's body glow casts a
-	// shadow (CreatureLights.cpp). Open Shaders' Promote makes every light a caster by itself. RELight's HandLights.cpp ShadowPatch way
-	bool ShadowPatch()
+	// a shader mod that gives many lights a shadow of their own (Open Shaders, or Community Shaders and Bottled Shaders with Local Light
+	// Shadows on) takes each creature's glow as a shadow light; elsewhere the game has four shadow lights in all (CreatureLights.cpp, Caster)
+	bool ShadowSystem()
 	{
-		static const bool on = [] {
-			std::error_code ec;
-			const bool      there = std::filesystem::exists("Data/SKSE/Plugins/IlluminatedCreatureLightingNG/Bottled Shaders Shadows.ini", ec);
-			SKSE::log::info("shadows: the Bottled Shaders Shadows download is {}", there ? "installed - body glows cast shadows" : "not installed");
-			return there;
-		}();
-		return on;
+		return gShadowSystem.load();
 	}
+
+	// a player who switched the shader mod's shadows off and saved: from here on a light past the game's four would go dark
+	bool ReadShadowSystemAgain()
+	{
+		if (!gShadowSystem.load() || GameLighting::ShadowSystemStill()) {
+			return false;
+		}
+		gShadowSystem = false;
+		SKSE::log::info("lighting: the shader mod's local light shadows are switched off - the nearest creature's light casts from here on");
+		return true;
+	}
+
+	// the same question as a menu closes, asked only once the shader mod's settings were saved since
+	bool ShadowSystemSwitchedOff() { return gShadowSystem.load() && GameLighting::SettingsSaved() && ReadShadowSystemAgain(); }
 
 	float RowStrength(const Anima::Row& a_row, const Anima::Settings& a_s)
 	{

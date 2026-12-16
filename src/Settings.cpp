@@ -71,9 +71,9 @@ namespace Plugin
 			kinds += std::format("{}{} {}", i ? ", " : "", Anima::kKindNames[i], s.kinds[i] ? "on" : "off");
 		}
 		SKSE::log::info(
-			"settings: lights {}, {}, natural elements {}, brightness {}%, reach {}%, flicker {}, death fade {}, cast surge {}, dark until "
+			"settings: lights {}, {}, natural elements {}, brightness {}%, reach {}%, shadows {}, flicker {}, death fade {}, cast surge {}, dark until "
 			"noticed {}, flicker after fading up {} ({} key(s) read)",
-			s.on ? "on" : "off", kinds, s.natural ? "on" : "off", s.brightness, s.reach, s.flicker ? "on" : "off", s.deathFade ? "on" : "off",
+			s.on ? "on" : "off", kinds, s.natural ? "on" : "off", s.brightness, s.reach, s.shadows ? "on" : "off", s.flicker ? "on" : "off", s.deathFade ? "on" : "off",
 			s.surge ? "on" : "off", s.noticed ? "on" : "off", s.noticeFlicker ? "on" : "off", keys);
 		std::string picks;
 		for (std::size_t i = 0; i < Anima::kPickCount; ++i) {

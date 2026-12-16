@@ -34,8 +34,8 @@
 //                       DevBenchAPI.*: shared word for word with our other plugins (master: Tools\Shared Plugin Code)
 //   tests\testanima.cpp the off-game tests of AnimaMath.h
 
+#include "EngineFixesCheck.h"
 #include "Plugin.h"
-#include "FloorLightFix.h"
 #include "Po3Tweaks.h"
 #include "RuntimeGuard.h"
 #include "StreamRows.h"
@@ -81,6 +81,7 @@ namespace
 	{
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
+			EngineFixesCheck::Judge("Illuminated - Creature Lighting NG");
 			// the settings files are read inside SKSE's message: nothing that throws on the way (a stream, no memory) may leave it. Each
 			// file on its own, so a failed Settings.ini still lets the Advanced Settings be read; a failed one is never saved over this
 			// session (DevBench and the menu save through SaveSettings, which refuses an unread file). A log line that throws inside a catch
@@ -153,8 +154,7 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// the trampoline holds the six spell-light call sites (SpellLights.cpp; the casting art's is AE only), a splash's copy call and the
-	// store call (CreatureLights.cpp), the three part calls and the shared Floor Light Fix's (AE 2 x 14, 1.5.97
-	// its drain call alone); none on VR, where none is installed - each game asks for what it writes
+	// store call (CreatureLights.cpp) and the three part calls; none on VR, where none is installed - each game asks for what it writes
 	SKSE::InitInfo info{};
 	using Plugin::kAeOnlySpellSiteBytes;
 	using Plugin::kImpactSiteBytes;
@@ -168,16 +168,14 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	info.trampolineSize = vr          ? 0 :
 	                      !read && ae ? 0 :
 	                      !read       ? kImpactSiteBytes :
-	                      ae          ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytes :
-	                                    kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes + FloorLightFix::kTrampolineBytesSE;
+	                      ae          ? kSpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes :
+	                                    kSpellSiteBytes - kAeOnlySpellSiteBytes + kImpactSiteBytes + kStoreSiteBytes + kPartSiteBytes;
 	info.trampoline = info.trampolineSize > 0;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG", "Illuminated - Creature Lighting NG - VR")) {
 		return true;
 	}
-	// installed only by the first of our mods that carries it; every later copy finds its sites taken and stands down
-	FloorLightFix::Install();
 	// the start line is the only work here that can throw (low memory): it never leaves the plugin
 	try {
 		const auto* decl = SKSE::PluginDeclaration::GetSingleton();
@@ -185,6 +183,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		SKSE::log::info("Illuminated - Creature Lighting NG {} - creatures glow in their own light, on any lighting", ver);
 	} catch (...) {
 	}
-	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// a refused listener means no moment ever comes: the log says so rather than the plugin idling without a word
+	if (const auto* messaging = SKSE::GetMessagingInterface(); !messaging || !messaging->RegisterListener(OnMessage)) {
+		try {
+			SKSE::log::critical("SKSE's messages could not be listened to: no creature is lit this session");
+		} catch (...) {
+		}
+	}
 	return true;
 }

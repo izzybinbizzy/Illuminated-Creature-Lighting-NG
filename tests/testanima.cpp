@@ -8,7 +8,6 @@
 #include "AdvancedSettingsChecks.h"
 #include "AnimaMath.h"
 #include "EnbShaderLightsChecks.h"
-#include "FloorLightChecks.h"
 #include "Po3TweaksChecks.h"
 #include "SettingsFileChecks.h"
 #include "LightMath.h"
@@ -45,7 +44,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 285 + 9 + 12 + EnbShaderLightsChecks::kCount + FloorLightChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
+	constexpr int kFloor = 285 + 9 + 12 + EnbShaderLightsChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
 	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	[[nodiscard]] bool Near(float a, float b, float a_eps = 0.001f) { return std::fabs(a - b) <= a_eps; }
@@ -301,6 +300,7 @@ namespace
 		s.natural = true;
 		s.brightness = 150;
 		s.reach = 75;
+		s.shadows = false;
 		s.flicker = false;
 		s.theirs = { true, false, true, false };
 		s.extras[0] = false;
@@ -309,8 +309,8 @@ namespace
 		std::istringstream in(out.str());
 		Anima::Settings    r;
 		const auto         keys = Anima::ReadSettings(in, r);
-		CHECK(keys == 15 + Anima::kOthers + Anima::kExtraCount + Anima::kPickCount);
-		CHECK(!r.on && !r.kinds[2] && r.kinds[1] && r.natural && r.brightness == 150 && r.reach == 75 && !r.flicker && r.deathFade);
+		CHECK(keys == 16 + Anima::kOthers + Anima::kExtraCount + Anima::kPickCount);
+		CHECK(!r.on && !r.kinds[2] && r.kinds[1] && r.natural && r.brightness == 150 && r.reach == 75 && !r.shadows && d.shadows && !r.flicker && r.deathFade);
 		CHECK(r.theirs[0] && !r.theirs[1] && r.theirs[2] && !r.theirs[3]);
 		CHECK(!r.extras[0]);                                                   // a light of its own switch keeps its off through the file
 		CHECK(std::ranges::all_of(d.extras, [](bool a_on) { return a_on; }));  // every such light is on by default
@@ -945,13 +945,15 @@ namespace
 		CHECK(Near(offGrid.back().time, 0.23f, 1e-4f) && Near(offGrid.back().value, 0.0f, 1e-5f));
 		const auto offGridDeath = Anima::DeathKeys(1.5f, 0.0f, true);
 		CHECK(Near(offGridDeath.back().time, 0.59f, 1e-4f) && Near(offGridDeath.back().value, 0.0f, 1e-5f));
-		// the shared files' CodeRabbit fixes: a plain line's translation may carry a plain percent sign but no conversion of its own
-		// ("%ige" reads as %i); a bad run time reads fully lit
-		CHECK(TranslationText::Usable("Brightness", "100 % Helligkeit") && !TranslationText::Usable("Brightness", "100%ige Helligkeit") &&
+		// the shared files' CodeRabbit fixes: a line shown as text may carry a plain percent sign but no conversion of its own
+		// ("%ige" reads as %i); not knowing how a line is shown, any stray percent is refused (printf reads every one)
+		CHECK(TranslationText::Usable("Brightness", "100 % Helligkeit", TranslationText::Shown::kText) &&
+			  !TranslationText::Usable("Brightness", "100 % Helligkeit") && !TranslationText::Usable("Brightness", "100%ige Helligkeit") &&
 			  !TranslationText::Usable("Lit %d", "%s beleuchtet"));
 		// a conversion after an unmatched brace is still read: a swapped one is refused both ways, a kept one taken
 		CHECK(!TranslationText::Usable("Count {%d", "Count {%s", TranslationText::Shown::kPrintf) &&
 			  !TranslationText::Usable("Count {%d", "Count {%s") && TranslationText::Usable("Count {%d", "Zahl {%d"));
+		// a bad run time reads fully lit
 		CHECK(Near(LightKit::DimmerShare(0.0f, 1.0f, 1.0f, 0.0f, std::nanf(""), false), 1.0f) &&
 			  Near(LightKit::DimmerShare(0.0f, 1.0f, 1.0f, 0.0f, std::nanf(""), true), 1.0f));
 		CHECK(Anima::SurgeLift(0.9f) > 1.0f && Near(Anima::SurgeLift(1.2f), 1.0f));
@@ -1015,7 +1017,6 @@ int main()
 	LightNumbers();
 	EnbShaderLightsChecks::Run(Check);  // ENB Lights For Effect Shaders: its ini, its shader test, its models
 	Po3TweaksChecks::Run(Check);        // powerofthree's Tweaks: a form key's two spellings, its ini switch, the verdict, both paths
-	FloorLightChecks::Run(Check);
 	RowParkChecks::Run(Check);
 	SettingsFileChecks::Run(Check);  // a settings file there but unreadable is never "no file"
 	std::printf("%d passed, %d failed\n", gPassed, gFailed);

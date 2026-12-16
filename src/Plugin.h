@@ -41,7 +41,9 @@ namespace Plugin
 	[[nodiscard]] const char* LightingName(Lighting a_lighting);
 	[[nodiscard]] bool        InverseSquare();
 	[[nodiscard]] bool        LightLimitFix();
-	[[nodiscard]] bool        ShadowPatch();  // the Bottled Shaders Shadows download's marker: body glows cast shadows (Lighting.cpp)
+	[[nodiscard]] bool        ShadowSystem();             // the shader mod gives many lights a shadow of their own: every lit creature's glow casts
+	[[nodiscard]] bool        ReadShadowSystemAgain();    // asked again after a loading screen; whether it was switched off since
+	[[nodiscard]] bool        ShadowSystemSwitchedOff();  // a menu closed, on the main thread: the same, once the shader mod's settings were saved
 	// a row's strength under the Brightness slider, with the Vanilla share of the mods its numbers came from (Anima::TheirVanillaShare)
 	[[nodiscard]] float RowStrength(const Anima::Row& a_row, const Anima::Settings& a_s);
 

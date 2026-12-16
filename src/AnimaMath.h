@@ -735,6 +735,7 @@ namespace Anima
 		int                           brightness{ 100 };
 		int                           reach{ 100 };
 		bool                          flicker{ true };
+		bool                          shadows{ true };  // what stands around a glowing creature casts a shadow from its light
 		bool                          deathFade{ true };
 		bool                          surge{ true };
 		bool                          noticed{ false };       // a creature's lights wait until it notices the player, off by default
@@ -859,8 +860,8 @@ namespace Anima
 		// one known key onto the settings; false for a key this version does not know
 		inline bool ApplySetting(Settings& a_s, std::string_view a_key, std::string_view a_value)
 		{
-			const std::array<std::pair<std::string_view, bool*>, 8> switches{ { { "Lights", &a_s.on }, { "NaturalElements", &a_s.natural },
-				{ "Flicker", &a_s.flicker }, { "DeathFade", &a_s.deathFade }, { "CastSurge", &a_s.surge }, { "DarkUntilNoticed", &a_s.noticed },
+			const std::array<std::pair<std::string_view, bool*>, 9> switches{ { { "Lights", &a_s.on }, { "NaturalElements", &a_s.natural },
+				{ "Shadows", &a_s.shadows }, { "Flicker", &a_s.flicker }, { "DeathFade", &a_s.deathFade }, { "CastSurge", &a_s.surge }, { "DarkUntilNoticed", &a_s.noticed },
 				{ "NoticeFlicker", &a_s.noticeFlicker }, { "NoGlowUndead", &a_s.noGlowUndead } } };
 			for (const auto& [name, field] : switches) {
 				if (SameText(a_key, name)) {
@@ -949,6 +950,7 @@ namespace Anima
 		a_out << "NaturalElements=" << (a_s.natural ? 1 : 0) << '\n';
 		a_out << "Brightness=" << a_s.brightness << '\n';
 		a_out << "Reach=" << a_s.reach << '\n';
+		a_out << "Shadows=" << (a_s.shadows ? 1 : 0) << '\n';
 		a_out << "Flicker=" << (a_s.flicker ? 1 : 0) << '\n';
 		a_out << "DeathFade=" << (a_s.deathFade ? 1 : 0) << '\n';
 		a_out << "CastSurge=" << (a_s.surge ? 1 : 0) << '\n';

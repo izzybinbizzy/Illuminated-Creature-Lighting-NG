@@ -20,6 +20,7 @@
 
 #include "Plugin.h"
 #include "Po3Tweaks.h"
+#include "ShadowCut.h"
 
 #include <utility>
 
@@ -63,7 +64,43 @@ namespace Plugin
 		};
 
 		std::unordered_map<RE::FormID, Lit> gLit;  // main thread only
-		std::atomic<std::size_t>            gLitCount{ 0 };
+
+		// THE GLOW'S SHADOW. A creature glows over its whole body, so nothing of it stands between its light and the ground: its own body is
+		// left out of that light's shadow (ShadowCut.h) and what stands around it casts. Where a shader mod gives many lights a shadow, each
+		// creature's glow is a shadow light. Elsewhere the game draws four in all and leaves one past them dark, so one creature, the nearest
+		// her, gets a second light at the same place that casts (the caster), and its plain light shows whenever the game drew no shadow for
+		// that one: the engine's own calls on it say which (UpdateCamera asks whether it is in view, Accumulate comes only when it is drawn).
+		// Main thread only: those calls come there (Signatures 107137)
+		struct Caster
+		{
+			RE::FormID                      id{ 0 };
+			RE::NiPointer<RE::NiPointLight> plain;
+			RE::NiPointer<RE::NiPointLight> light;
+			Clock::time_point               drawn{};
+			int                             looks{ 0 };
+		};
+		Caster                              gCaster;
+		std::atomic<const RE::BSLight*>     gCasterLight{ nullptr };
+		constexpr float                     kCasterReach = 3000.0f;  // farther from her than this a creature's shadows are past seeing
+		constexpr float                     kCasterNearer = 1.5f;    // another creature takes the caster when this much nearer
+		constexpr int                       kCasterLooks = 30;       // how many of the caster's own frames between two such looks
+		constexpr std::chrono::milliseconds kCasterDark{ 100 };      // not drawn for this long: its plain light shows
+
+		void ShowPlain(bool a_show)
+		{
+			if (gCaster.plain && gCaster.plain->GetAppCulled() == a_show) {
+				gCaster.plain->SetAppCulled(!a_show);
+			}
+		}
+
+		// the caster's light is leaving the scene: its creature's plain light is the one that shows again
+		void ForgetCaster()
+		{
+			ShowPlain(true);
+			gCasterLight.store(nullptr, std::memory_order_relaxed);
+			gCaster = {};
+		}
+		std::atomic<std::size_t> gLitCount{ 0 };
 		// how many applied abilities that carry a light the event noted (the game check: does it announce a script's AddSpell); a sink writes it
 		std::atomic<std::uint32_t> gLitAbilitiesNoted{ 0 };
 		// how many creatures were still lit when a loading screen ended (the game check: does any keep its body through one); main thread only
@@ -269,6 +306,9 @@ namespace Plugin
 		void Drop(Lit& a_lit, RE::ShadowSceneNode* a_scene)
 		{
 			for (auto& one : a_lit.lights) {
+				if (gCaster.light && one.light == gCaster.light) {
+					ForgetCaster();
+				}
 				// one.bs is the BSLight the scene made for one.light (Promote converts that same object), so TakeOff removes our own light
 				LightKit::TakeOff(a_scene, one.bs);
 				if (one.light && one.light->parent) {
@@ -636,8 +676,6 @@ namespace Plugin
 			lit.seed = id * 2654435761u;
 			lit.dying = a_actor->IsDead();
 			lit.loading = stored == nullptr;
-			// with the Bottled Shaders Shadows download one body glow light per creature casts the shadow (Bottled has few slots)
-			bool casterLeft = ShadowPatch();
 			for (const auto i : rowIds) {
 				const auto& row = Rows()[i];
 				auto*       bone = BoneFor(root, row);
@@ -652,18 +690,21 @@ namespace Plugin
 					if (!light) {
 						continue;
 					}
+					const RE::NiPointer<RE::NiPointLight> hold(light);  // a refused shadow light is let go by Hang; the plain one after it is the same light
 					light->name = kName;
 					light->local.translate = { p.x, p.y, p.z };
 					light->GetLightRuntimeData().radius.x = -1.0f;  // the clone's own may equal ours: Dress attenuates it at once
 					Dress(light, row, strength, a_s, PickedColor(i));
-					// not portal strict: a creature's glow goes through doorways with it; the caster goes to the first glow light the
-					// scene takes, so a refused one hands it on
-					const bool                 cast = casterLeft && row.kind == Anima::Kind::kGlow;
+					// not portal strict: a creature's glow goes through doorways with it. A scene that refuses the shadow light still takes the
+					// plain one
+					const bool                 cast = a_s.shadows && ShadowSystem() && row.kind == Anima::Kind::kGlow;
 					RE::NiPointer<RE::BSLight> bs(LightKit::Hang(node, light, scene, 1.0f, false, cast));
+					if (!bs && cast) {
+						bs.reset(LightKit::Hang(node, light, scene, 1.0f, false));
+					}
 					if (!bs) {
 						continue;
 					}
-					casterLeft = casterLeft && !cast;
 					One one{ RE::NiPointer<RE::NiPointLight>(light), bs, {}, {}, {}, {}, i, light->GetLightRuntimeData().fade, false };
 					if (const auto shape = ShapeOf(row, a_s); !lit.dying && shape != Pulse::Kind::kNone) {
 						one.loop = MakeKeys(Anima::FadeKeys(one.fade, shape, lit.seed, Anima::kLoopSeconds, false));
@@ -683,6 +724,103 @@ namespace Plugin
 					ApplyNotice(placed, share, a_s, true);
 				}
 			}
+		}
+
+		// the light of a lit creature a caster would stand beside: its first body glow, none while it dies or waits dark to be noticed
+		[[nodiscard]] const One* GlowOf(const Lit& a_lit)
+		{
+			if (a_lit.dying || a_lit.loading || a_lit.notice < 1.0f) {
+				return nullptr;
+			}
+			for (const auto& one : a_lit.lights) {
+				if (one.light && one.light->parent && one.light != gCaster.light && Rows()[one.row].kind == Anima::Kind::kGlow) {
+					return &one;
+				}
+			}
+			return nullptr;
+		}
+
+		// how far a lit creature stands from her; past the caster's reach when it has nothing to cast with
+		[[nodiscard]] float CasterDistance(const Lit& a_lit, const RE::NiPoint3& a_her)
+		{
+			const auto* glow = GlowOf(a_lit);
+			return glow ? glow->light->world.translate.GetDistance(a_her) : std::numeric_limits<float>::max();
+		}
+
+		void EndCaster()
+		{
+			const auto it = gLit.find(gCaster.id);
+			const auto light = gCaster.light;
+			if (it != gLit.end() && light) {
+				std::erase_if(it->second.lights, [&](One& a_one) {
+					if (a_one.light != light) {
+						return false;
+					}
+					LightKit::TakeOff(LightKit::Scene(), a_one.bs);
+					if (light->parent) {
+						light->parent->DetachChild(light.get());
+					}
+					return true;
+				});
+			}
+			ForgetCaster();
+		}
+
+		// the nearest glowing creature takes the caster: after every burst of notes, a settings change and a loading screen, and when the one
+		// that has it sees another clearly nearer (CasterStep). Its light is one more of that creature's lights, so its flicker, surge and
+		// death run on it as on the plain one
+		void PickCaster(const Anima::Settings& a_s)
+		{
+			auto*      player = RE::PlayerCharacter::GetSingleton();
+			auto*      scene = LightKit::Scene();
+			RE::FormID best = 0;
+			float      nearest = kCasterReach;
+			// none on VR: the step that hides the plain light beside the caster is not there (InstallLights), so both would shine
+			const bool wanted = a_s.shadows && !ShadowSystem() && !REL::Module::IsVR() && player && scene;
+			if (wanted) {
+				const auto her = player->GetPosition();
+				for (const auto& [id, lit] : gLit) {
+					// the one that has it keeps it until another is clearly nearer
+					const float away = CasterDistance(lit, her) / (id == gCaster.id ? kCasterNearer : 1.0f);
+					if (away < nearest) {
+						nearest = away;
+						best = id;
+					}
+				}
+			}
+			if (best == gCaster.id) {
+				return;
+			}
+			EndCaster();
+			const auto it = gLit.find(best);
+			if (best == 0 || it == gLit.end()) {
+				return;
+			}
+			auto&       lit = it->second;
+			const auto* glow = GlowOf(lit);
+			auto*       light = glow ? LightKit::CloneLight() : nullptr;
+			if (!light) {
+				return;
+			}
+			const auto  row = glow->row;
+			const auto  plain = glow->light;
+			const auto& r = Rows()[row];
+			light->name = kName;
+			light->local = plain->local;
+			light->GetLightRuntimeData().radius.x = -1.0f;  // the clone's own may equal ours: Dress attenuates it at once
+			Dress(light, r, RowStrength(r, a_s), a_s, PickedColor(row));
+			RE::NiPointer<RE::BSLight> bs(LightKit::Hang(plain->parent, light, scene, 1.0f, false, true));
+			if (!bs) {
+				return;
+			}
+			One one{ RE::NiPointer<RE::NiPointLight>(light), bs, {}, {}, {}, {}, row, light->GetLightRuntimeData().fade, false };
+			if (const auto shape = ShapeOf(r, a_s); shape != Pulse::Kind::kNone) {
+				one.loop = MakeKeys(Anima::FadeKeys(one.fade, shape, lit.seed, Anima::kLoopSeconds, false));
+				Play(one, one.loop, Anima::kLoopSeconds, true);
+			}
+			gCaster = { .id = best, .plain = plain, .light = one.light, .drawn = Clock::now(), .looks = 0 };
+			gCasterLight.store(bs.get(), std::memory_order_relaxed);
+			lit.lights.push_back(std::move(one));
 		}
 
 		// a dying creature's lights have run out (no ember): nothing left to show
@@ -815,6 +953,7 @@ namespace Plugin
 			for (const auto& [actor, body] : again) {
 				Consider(actor.get(), s, body.get());
 			}
+			PickCaster(s);
 			gHungAgain += static_cast<std::uint32_t>(again.size());
 			gLitCount = gLit.size();
 		}
@@ -1253,6 +1392,7 @@ namespace Plugin
 				const LightKit::Cost::Scope pickCost(kCostPick, "creature events: pick");
 				Pick(s, arrivals, true);
 			}
+			PickCaster(s);
 			gLitCount = gLit.size();
 			if (!gLooking.empty() && !gLookQueued.load()) {
 				LookTheirs();
@@ -1272,6 +1412,63 @@ namespace Plugin
 					gNoted.any = false;
 				}
 			});
+		}
+
+		// BSShadowLight::UpdateCamera on the omni shadow light (slot 0x10): asked of the caster each frame it may be drawn. Idle: one read.
+		// Out of view or past the game's shadow distance it is not drawn, so the plain light shows. Its front axis is turned straight
+		// down first: the game draws an omni shadow as two halves, split on the plane square to that axis (Signatures 231, 232), so the split
+		// lies level with the light and never runs over the ground
+		struct CasterStep
+		{
+			static bool thunk(RE::BSShadowParabolicLight* a_this, const RE::NiCamera* a_camera)
+			{
+				if (gCasterLight.load(std::memory_order_relaxed) != static_cast<const RE::BSLight*>(a_this)) {
+					return func(a_this, a_camera);
+				}
+				constexpr std::array<std::array<float, 3>, 3> down{ { { 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f, 0.0f }, { -1.0f, 0.0f, 0.0f } } };
+				for (std::size_t r = 0; r < 3; ++r) {
+					std::ranges::copy(down[r], gCaster.light->world.rotate.entry[r]);
+				}
+				const bool drawn = func(a_this, a_camera);
+				if (!drawn) {
+					ShowPlain(true);
+				}
+				if (++gCaster.looks >= kCasterLooks) {
+					gCaster.looks = 0;
+					Guarded("the caster's look round", []() {
+						const auto* player = RE::PlayerCharacter::GetSingleton();
+						const auto  it = gLit.find(gCaster.id);
+						if (!player || it == gLit.end()) {
+							return;
+						}
+						const auto  her = player->GetPosition();
+						const float own = CasterDistance(it->second, her);
+						if (std::ranges::any_of(gLit, [&](const auto& a_lit) { return a_lit.first != gCaster.id && CasterDistance(a_lit.second, her) * kCasterNearer < own; })) {
+							Note([]() {});  // the task's end picks the caster again
+						}
+					});
+				}
+				return drawn;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// asked as the game draws each omni shadow light: the caster's own turn hides its plain light; another light's turn, with the caster
+		// not drawn for a while, means the game's four are taken and the plain one shows. A light of ours leaves its creature's body out
+		[[nodiscard]] ShadowCut::Parts LeftOut(const RE::BSLight* a_light)
+		{
+			static const RE::BSFixedString name{ kName };
+			const auto*                    caster = gCasterLight.load(std::memory_order_relaxed);
+			const auto*                    light = a_light->light.get();
+			if (caster) {
+				if (a_light == caster) {
+					gCaster.drawn = Clock::now();
+					ShowPlain(false);
+				} else if (Clock::now() - gCaster.drawn > kCasterDark) {
+					ShowPlain(true);
+				}
+			}
+			return light && light->name == name ? ShadowCut::OwnerOf(light) : ShadowCut::Parts{};
 		}
 
 		// a character's 3D arrives: every load comes through this slot, on a loader thread for a queued one, and the game's load event names
@@ -1755,6 +1952,7 @@ namespace Plugin
 					static_cast<void>(Later("main menu", []() { DropAll(); }));
 				} else if (!a_event->opening && name == RE::LoadingMenu::MENU_NAME) {
 					static_cast<void>(Later("loading screen", []() {
+						static_cast<void>(ReadShadowSystemAgain());
 						if (!NothingLit()) {
 							HangAgain();
 						}
@@ -1763,6 +1961,17 @@ namespace Plugin
 						LightArt({}, true);
 						RearmArt();
 						LookAtEveryone();
+					}));
+				} else if (!a_event->opening && ShadowSystem()) {
+					// the shader mod's shadows switched off: a glow past the game's four shadow lights would stay dark, so they are made again as plain ones
+					static_cast<void>(Later("shader settings", []() {
+						if (ShadowSystemSwitchedOff() && !NothingLit()) {
+							HangAgain();
+							// it takes the art lights out as well: made again on the art still playing, as behind a loading screen
+							LightArt({}, true);
+							RearmArt();
+							LookAtEveryone();
+						}
 					}));
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -1939,6 +2148,12 @@ namespace Plugin
 			ArtDetach::func = art.write_vfunc(0x27, ArtDetach::thunk);
 		}
 		gMainThread = REX::W32::GetCurrentThreadId();
+		ShadowCut::Install(LeftOut);
+		// VR's slot and walk were not read: its creatures keep their plain lights
+		if (!REL::Module::IsVR()) {
+			REL::Relocation<std::uintptr_t> omni{ RE::VTABLE_BSShadowParabolicLight[0] };
+			CasterStep::func = omni.write_vfunc(0x10, CasterStep::thunk);
+		}
 		if (AnyImpactRows()) {
 			InstallImpactCopied();
 		}
@@ -1998,7 +2213,9 @@ namespace Plugin
 					}
 				}
 			}
-			Pick(SettingsNow(), {}, true);
+			const auto s = SettingsNow();
+			Pick(s, {}, true);
+			PickCaster(s);
 			LightArt({}, true);
 			RearmArt();
 			LookAtEveryone();
@@ -2020,6 +2237,7 @@ namespace Plugin
 		}
 		DropCreatures();
 		Pick(s, still, false);
+		PickCaster(s);
 		LightArt({}, true);
 		RearmArt();
 		RedressImpacts(s);
@@ -2078,7 +2296,7 @@ namespace Plugin
 				const auto  w = one.light->world.translate;
 				lights.push_back({ { "row", one.row < rows.size() ? rows[one.row].name : std::string() },
 					{ "color", { d.diffuse.red, d.diffuse.green, d.diffuse.blue } }, { "fade", d.fade }, { "radius", d.radius.x },
-					{ "at", { w.x, w.y, w.z } }, { "easeWaits", one.waits } });
+					{ "at", { w.x, w.y, w.z } }, { "easeWaits", one.waits }, { "caster", one.light == gCaster.light }, { "hidden", one.light->GetAppCulled() } });
 			}
 			const bool casting = lit.castAt && std::chrono::duration<float>(Clock::now() - *lit.castAt).count() < Anima::gTuning.surgeSeconds;
 			out.push_back({ { "formID", std::format("{:08X}", id) }, { "name", actor ? actor->GetName() : "" },

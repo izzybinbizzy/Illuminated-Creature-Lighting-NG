@@ -16,9 +16,15 @@
 
 #include "Po3TweaksText.h"
 
+#include "RE/Skyrim.h"
+#include "SKSE/SKSE.h"
+
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -41,8 +47,25 @@ namespace Po3Tweaks
 		[[nodiscard]] inline bool IniOn() noexcept
 		{
 			try {
-				std::ifstream in(std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini");
-				return Po3TweaksText::LoadsEditorIDs(in);
+				const auto path = std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "po3_Tweaks.ini";
+				// its ini is a few KB: at most 1 MiB and one byte is read, and a file past 1 MiB counts as Tweaks' own default (Load
+				// EditorIDs on), however it grew after any earlier look at its size
+				constexpr std::size_t kMost = std::size_t{ 1 } << 20;
+				// binary: the cap counts the file's bytes, never text whose line ends were folded
+				std::ifstream in(path, std::ios::binary);
+				std::string   text(kMost + 1, '\0');
+				in.read(text.data(), static_cast<std::streamsize>(text.size()));
+				// a read that broke off before the end is an unreadable ini: the key's own default, never a value read so far
+				if (in.bad() || (in.fail() && !in.eof())) {
+					return true;
+				}
+				const auto got = static_cast<std::size_t>(in.gcount());
+				if (got > kMost) {
+					return true;
+				}
+				text.resize(got);
+				std::istringstream ini(text);
+				return Po3TweaksText::LoadsEditorIDs(ini);
 			} catch (...) {
 				return true;
 			}

@@ -22,6 +22,7 @@ namespace Plugin
 		std::atomic_bool         gAdvancedDamaged{ false };    // an Advanced Settings file was read with a few letters that are not UTF-8 (cleared when its values go unused)
 		std::atomic_bool         gAdvancedNoneUsed{ false };   // set once at kPostLoad when no Advanced value was taken (a throw before it)
 		std::string              gUnreadFiles;                 // the files not read whole, by name, written once before gAdvancedUnread
+		std::atomic_bool         gSettingsAbsent{ false };     // the load itself saw no Settings.ini (a first start)
 		std::atomic_bool         gSettingsTaken{ false };      // gS took the file's values (a failure after that leaves them read, not held)
 		std::atomic_bool         gAdvancedTaken{ false };      // gTuning took the Advanced Settings' values (likewise)
 		std::string_view         gSettingsWhy;                 // why Settings.ini was not read whole (a fixed text), kept before its values are taken
@@ -42,14 +43,15 @@ namespace Plugin
 		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
 		// never written over
 		const auto file = SettingsFile::Whole(kPath);
+		gSettingsAbsent = file.state == SettingsFile::State::kAbsent;
 		if (file.Unreadable()) {
 			gUnread = true;
 			gDamaged = file.Damaged();
 			gSettingsWhy = file.why;
 		}
-		std::istringstream in(file.text);
-		Anima::Settings    read;
-		const auto         keys = Anima::ReadSettings(in, read);
+		auto            in = SettingsFile::Lines(file.text);
+		Anima::Settings read;
+		const auto      keys = Anima::ReadSettings(in, read);
 		{
 			std::scoped_lock l{ gLock };
 			gS = read;
@@ -69,9 +71,9 @@ namespace Plugin
 			kinds += std::format("{}{} {}", i ? ", " : "", Anima::kKindNames[i], s.kinds[i] ? "on" : "off");
 		}
 		SKSE::log::info(
-			"settings: lights {}, {}, natural elements {}, brightness {}%, reach {}%, flicker {}, death fade {}, cast surge {}, dark until "
+			"settings: lights {}, {}, natural elements {}, brightness {}%, reach {}%, shadows {}, flicker {}, death fade {}, cast surge {}, dark until "
 			"noticed {}, flicker after fading up {} ({} key(s) read)",
-			s.on ? "on" : "off", kinds, s.natural ? "on" : "off", s.brightness, s.reach, s.flicker ? "on" : "off", s.deathFade ? "on" : "off",
+			s.on ? "on" : "off", kinds, s.natural ? "on" : "off", s.brightness, s.reach, s.shadows ? "on" : "off", s.flicker ? "on" : "off", s.deathFade ? "on" : "off",
 			s.surge ? "on" : "off", s.noticed ? "on" : "off", s.noticeFlicker ? "on" : "off", keys);
 		std::string picks;
 		for (std::size_t i = 0; i < Anima::kPickCount; ++i) {
@@ -95,9 +97,7 @@ namespace Plugin
 		}
 		if (r.failed) {
 			for (const auto& file : r.unread) {
-				// a read that could name no file gives the title: named as the Advanced Settings, as the menu's other branch names it
-				const auto name = file == Anima::kAdvancedTitle ? std::string(Anima::kAdvancedTitle) + " - Advanced Settings" : file;
-				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + name;
+				gUnreadFiles += (gUnreadFiles.empty() ? "" : ", ") + file;
 			}
 			gAdvancedUnread.store(true, std::memory_order_release);
 		}
@@ -113,7 +113,7 @@ namespace Plugin
 			SKSE::log::warn("advanced settings: {}", warning);
 		}
 		SKSE::log::info("advanced settings: {} value(s) of {} read in {}{}", r.read, Anima::kAdvancedKnobs.size(), folder.string(),
-			wrote ? "; the file was missing a value and was written whole" : "");
+			wrote ? "; there was no file, so one was written at the defaults" : "");
 		SKSE::log::info("advanced settings: {}", AdvancedSettings::Changed(Anima::kAdvancedKnobs, r.values));
 	}
 
@@ -127,15 +127,11 @@ namespace Plugin
 				return gSettingsWhy.empty() ? "the file was not read whole before it, so it is not saved over this session (the menu says so)" :
 				                              "the file was not read whole before it, so it is not saved over this session (the log names its cause)";
 			}
-			return "its settings were read whole (only their log lines failed)";
+			return "the values it had taken stay in use (only the log lines after failed)";
 		}
-		// a file that is not there holds nothing to keep (a first start): saving stays open. One that cannot even be looked at counts as there
-		bool there = true;
-		try {
-			std::error_code ec;
-			there = std::filesystem::exists(kPath, ec) || ec;
-		} catch (...) {
-		}
+		// a file the load itself found not there holds nothing to keep (a first start): saving stays open. Never a new look: a file an
+		// editor moved aside for a moment would read as gone and be saved over
+		const bool there = !gSettingsAbsent.load(std::memory_order_relaxed);
 		// the values are not used: a damaged file's "its readable values are used" no longer holds
 		gDamaged.store(false, std::memory_order_relaxed);
 		// a file already held (it could not be read) stays held even if it is gone by now: every save this session is refused
@@ -195,13 +191,19 @@ namespace Plugin
 			const bool named = gAdvancedUnread.load(std::memory_order_acquire) && !gUnreadFiles.empty() && gUnreadFiles != title;
 			return named ? gUnreadFiles + ", " + title : title;
 		}
-		return gAdvancedUnread.load(std::memory_order_acquire) ? gUnreadFiles : std::string{};
+		if (!gAdvancedUnread.load(std::memory_order_acquire)) {
+			return {};
+		}
+		// a failed read that could store no file name (no memory then) still names the Advanced Settings, so the menu keeps its warning
+		return gUnreadFiles.empty() ? std::string(Anima::kAdvancedTitle) + " - Advanced Settings" : gUnreadFiles;
 	}
 	bool AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 
 	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 	bool SaveSettings()
 	{
+		static std::mutex writing;
+		std::scoped_lock  w{ writing };  // before the look: the save ahead of this one may have just found the file unread
 		if (gUnread) {
 			static std::atomic_bool told{ false };
 			if (!told.exchange(true)) {
@@ -209,27 +211,21 @@ namespace Plugin
 			}
 			return false;
 		}
-		static std::mutex  writing;
-		std::scoped_lock   w{ writing };
 		std::ostringstream out;
 		{
 			std::scoped_lock l{ gLock };
 			Anima::WriteSettings(gS, out);
 		}
-		const std::string tmp = std::string(kPath) + ".tmp";
-		std::error_code   ec;
+		std::error_code ec;
 		std::filesystem::create_directories(std::filesystem::path(kPath).parent_path(), ec);
-		if (const int cause = SettingsFile::WriteText(tmp, out.str(), true); cause != 0) {
+		const int cause = SettingsFile::Save(kPath, out, gSettingsAbsent);
+		if (cause == EEXIST) {
+			gUnread = true;
+			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", kPath);
+		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
-			std::filesystem::remove(tmp, ec);
-			return false;
 		}
-		if (std::filesystem::rename(tmp, kPath, ec); ec) {
-			SKSE::log::warn("settings: {} could not be replaced ({})", kPath, ec.message());
-			std::filesystem::remove(tmp, ec);
-			return false;
-		}
-		return true;
+		return cause == 0;
 	}
 
 	Anima::Settings SettingsNow()

@@ -184,6 +184,7 @@ namespace Plugin
 			Header(Icon::kBulb, T("Strength"));
 			Percent(T("Brightness"), &Anima::Settings::brightness, Anima::kBrightnessMin, Anima::kBrightnessMax, T("How bright all creature lights are."));
 			Percent(T("Reach"), &Anima::Settings::reach, Anima::kReachMin, Anima::kReachMax, T("How far all creature lights reach."));
+			Field(T("Shadows"), &Anima::Settings::shadows, T("What stands around a glowing creature casts a shadow from its light. Without a shader mod that adds shadows, only the nearest creature's light does."));
 
 			if (const char* owner = PickerOwner()) {
 				MenuStyle::Note(Translation::Fill(T("Each creature's color can be picked on {}'s Choose Your Own Color page."), owner).c_str());

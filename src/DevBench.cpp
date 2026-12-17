@@ -231,8 +231,7 @@ namespace Plugin
 					return json{ { "ok", true }, { "setting", "menuPage" }, { "saved", false }, { "menuPage", open } };
 				});
 				return shown ? *shown :
-				               DevBenchGlue::NotRunYet(open ? "creaturelighting.control action=set setting=menuPage value=1 again (inspect does not say whether the page is open)" :
-															  "creaturelighting.control action=set setting=menuPage value=0 again (inspect does not say whether the page is open)");
+				               DevBenchGlue::NotRunYet(nullptr, true);
 			}
 			const auto change = ChangeOf(key, v);
 			if (!change) {

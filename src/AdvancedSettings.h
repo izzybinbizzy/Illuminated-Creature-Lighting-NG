@@ -289,6 +289,7 @@ namespace AdvancedSettings
 			r.damaged = true;
 		}
 		std::vector<bool> seen(a_knobs.size(), false);
+		std::vector<bool> taken(a_knobs.size(), false);  // a number was read: a later line of the same key changes nothing
 		std::string       section, shownSection;
 		// past kMostWarnings lines one more says the rest are not named, so a file of nonsense cannot grow the list without end; once
 		// full, no warning is even made (room)
@@ -361,7 +362,7 @@ namespace AdvancedSettings
 				continue;
 			}
 			const auto& k = a_knobs[i];
-			if (seen[i]) {
+			if (taken[i]) {
 				if (room()) {
 					warn(std::format("[{}] {} is written twice; the first stays", k.section, k.key));
 				}
@@ -404,7 +405,15 @@ namespace AdvancedSettings
 			                       (wide == hi && hi != 0.0 && Detail::AgainstLimit(number, k.hi, k.whole) > 0);
 			// rounded before it becomes a float, which could lift a value just under a half onto it
 			const double kept = std::clamp(wide, lo, hi);
-			const float  v = static_cast<float>(k.whole ? std::round(kept) : kept);
+			double       rounded = k.whole ? std::round(kept) : kept;
+			// a number written a hair nearer to zero than a half reads as the half itself in double: the number as written decides
+			if (const auto half = static_cast<float>(kept); k.whole && kept == wide && static_cast<double>(half) == kept && std::abs(kept - std::trunc(kept)) == 0.5) {
+				const int side = Detail::AgainstLimit(number, half);
+				if (kept > 0.0 ? side < 0 : side > 0) {
+					rounded = std::trunc(kept);
+				}
+			}
+			const float v = static_cast<float>(rounded);
 			if (outside) {
 				if (room()) {
 					warn(std::format("[{}] {}={} is outside {} to {}; clamped", k.section, k.key, Detail::Quoted(value), Detail::Shown(k.lo, k.whole),
@@ -414,6 +423,7 @@ namespace AdvancedSettings
 				r.clamped[i] = true;
 			}
 			r.values[i] = v;
+			taken[i] = true;
 			++r.read;
 		}
 		for (std::size_t i = 0; i < seen.size(); ++i) {

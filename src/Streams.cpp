@@ -150,6 +150,8 @@ namespace Plugin
 		host.inverseSquare = []() { return InverseSquare(); };
 		host.lightLimitFix = []() { return LightLimitFix(); };
 		host.oldCarrier = OlderCarrier;
+		// one light of a beam casts its shadow where the shader mod gives many lights one of their own, with the menu's Shadows
+		host.rowShadow = []() { return SettingsNow().shadows && ShadowSystem(); };
 		StreamRows::Install(host);
 		StreamRows::Claim(std::move(rows));
 		// Actor::Update: 0xAD SE / AE, 0xAF VR (CommonLib's Actor.cpp; VR 0xAE is PutActorOnMountQuick)

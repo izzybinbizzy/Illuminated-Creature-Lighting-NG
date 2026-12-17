@@ -61,6 +61,11 @@ namespace Plugin
 			bool                             loading{ false };  // hung on a body the game has not stored yet
 			std::optional<Clock::time_point> castAt;            // for the report only: no motion reads it
 			float                            notice{ 1.0f };    // dark until noticed: the share of its lights its fight gives now
+			struct Easing
+			{
+				Clock::time_point until;
+			};
+			std::optional<Easing> easing;  // its lights ease to that share until then
 		};
 
 		std::unordered_map<RE::FormID, Lit> gLit;  // main thread only
@@ -766,6 +771,8 @@ namespace Plugin
 			ForgetCaster();
 		}
 
+		void HandOverSoon();
+
 		// the nearest glowing creature takes the caster: after every burst of notes, a settings change and a loading screen, and when the one
 		// that has it sees another clearly nearer (CasterStep). Its light is one more of that creature's lights, so its flicker, surge and
 		// death run on it as on the plain one
@@ -780,8 +787,12 @@ namespace Plugin
 			if (wanted) {
 				const auto her = player->GetPosition();
 				for (const auto& [id, lit] : gLit) {
+					const float real = CasterDistance(lit, her);
+					if (real >= kCasterReach) {
+						continue;  // past the reach, the one that has it too
+					}
 					// the one that has it keeps it until another is clearly nearer
-					const float away = CasterDistance(lit, her) / (id == gCaster.id ? kCasterNearer : 1.0f);
+					const float away = real / (id == gCaster.id ? kCasterNearer : 1.0f);
 					if (away < nearest) {
 						nearest = away;
 						best = id;
@@ -818,9 +829,22 @@ namespace Plugin
 				one.loop = MakeKeys(Anima::FadeKeys(one.fade, shape, lit.seed, Anima::kLoopSeconds, false));
 				Play(one, one.loop, Anima::kLoopSeconds, true);
 			}
+			// the glow it stands in for may still be easing up (dark until noticed): the caster's light takes the ease up where the glow is
+			if (const float shown = plain->GetLightRuntimeData().fade; lit.easing && Clock::now() < lit.easing->until && shown < one.fade) {
+				const auto keys = Anima::NoticeKeys(one.fade, ShapeOf(r, a_s), lit.seed, shown, 1.0f);
+				if (const auto played = MakeKeys(keys)) {
+					Play(one, played, keys.back().time, false);
+					one.waits = Anima::HandsOver(ShapeOf(r, a_s), 1.0f);
+				}
+			}
+			const bool waits = one.waits;
 			gCaster = { .id = best, .plain = plain, .light = one.light, .drawn = Clock::now(), .looks = 0 };
 			gCasterLight.store(bs.get(), std::memory_order_relaxed);
 			lit.lights.push_back(std::move(one));
+			if (waits) {
+				gHandOverRan = 0.0f;
+				HandOverSoon();
+			}
 		}
 
 		// a dying creature's lights have run out (no ember): nothing left to show
@@ -1000,8 +1024,6 @@ namespace Plugin
 			}
 		}
 
-		void HandOverSoon();
-
 		// dark until noticed: its lights ease to the share its fight gives (the game's combat state) and hold there, or flicker on at it
 		void ApplyNotice(Lit& a_lit, float a_share, const Anima::Settings& a_s, bool a_snap)
 		{
@@ -1010,6 +1032,7 @@ namespace Plugin
 			}
 			const float known = a_snap ? a_share : a_lit.notice;
 			bool        waits = false;
+			float       longest = 0.0f;
 			for (auto& one : a_lit.lights) {
 				// a change part way through an ease starts at the fade the light shows, never at the share it was heading for
 				const float start = a_snap || !one.light ? one.fade * known : Anima::StartFade(one.light->GetLightRuntimeData().fade, one.fade, known);
@@ -1017,6 +1040,7 @@ namespace Plugin
 				const auto  keys = Anima::NoticeKeys(one.fade, shape, a_lit.seed, start, a_share);
 				if (const auto played = MakeKeys(keys)) {
 					Play(one, played, keys.back().time, false);
+					longest = (std::max)(longest, keys.back().time);
 					// one dimmer cannot play the ease and then loop (ComputeScaledTime 70824): its flicker is handed over at the ease's end
 					one.waits = Anima::HandsOver(shape, a_share);
 					waits = waits || one.waits;
@@ -1030,6 +1054,10 @@ namespace Plugin
 				}
 			}
 			a_lit.notice = a_share;
+			a_lit.easing.reset();
+			if (!a_snap && longest > 0.0f) {
+				a_lit.easing = Lit::Easing{ Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(longest)) };
+			}
 			if (waits) {
 				gHandOverRan = 0.0f;
 				HandOverSoon();
@@ -1131,9 +1159,9 @@ namespace Plugin
 			std::vector<std::pair<RE::FormID, RE::FormID>> worn;       // id, the ability's effect that carries a light
 			std::vector<std::pair<RE::FormID, bool>>       furniture;  // id, true = got up (AsleepUndead)
 			// a casting light still up when its caster's 3D went: the game leaves it in the scene with nobody there
-			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>> castLights;
-			bool                                                           pick{ false };  // her cell changed, or a creature finished dying
-			std::atomic<bool>                                              any{ false };
+			std::vector<RE::NiPointer<RE::Character>> castLights;
+			bool                                      pick{ false };  // her cell changed, or a creature finished dying
+			std::atomic<bool>                         any{ false };
 		};
 		Noted gNoted;
 		// gSaveLoading (Plugin.h): between a save's pre-load and its post-load a note that holds a game object (a carried body, an old
@@ -1236,24 +1264,17 @@ namespace Plugin
 		// a creature that went in the middle of a cast (a summon running out, Disable, its cell unloading) leaves its casting light in the
 		// scene with nobody there, lighting the ground. Out of the scene first, then its caster lets go of it: a BSLight that is
 		// still held keeps lighting the geometry it touched (the plugin framework section 7)
-		void PutOutCastLight(RE::FormID a_id, const RE::NiPointer<RE::BSLight>& a_bs)
+		// Main thread, where everything of its casters is read (Lingering Light Fix's way): a body back by now keeps what they hold
+		void PutOutCastLights(RE::Character* a_actor)
 		{
-			auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
-			if (actor && actor->Is3DLoaded()) {
-				// its body came back before this task ran: a light a caster still holds is the game's again, one none holds is left over
-				const auto& casters = actor->GetActorRuntimeData().magicCasters;
-				if (std::ranges::any_of(casters, [&](auto* a_caster) { return a_caster && a_caster->light.get() == a_bs.get(); })) {
-					return;
-				}
-			}
-			LightKit::TakeOff(LightKit::Scene(), a_bs);
-			++gCastLightsOut;
-			if (!actor) {
+			if (!a_actor || a_actor->Is3DLoaded()) {
 				return;
 			}
-			for (auto* caster : actor->GetActorRuntimeData().magicCasters) {
-				if (caster && caster->light.get() == a_bs.get()) {
+			for (auto* caster : a_actor->GetActorRuntimeData().magicCasters) {
+				if (caster && caster->light) {
+					LightKit::TakeOff(LightKit::Scene(), caster->light);
 					caster->light.reset();
+					++gCastLightsOut;
 				}
 			}
 		}
@@ -1263,18 +1284,18 @@ namespace Plugin
 			if (!gNoted.any.exchange(false)) {
 				return;
 			}
-			const LightKit::Cost::Scope                                    cost(kCostSlot, "creature events");
-			const auto                                                     s = SettingsNow();
-			std::vector<Loaded>                                            loaded;
-			std::vector<RE::FormID>                                        died, cast, calm, art;
-			std::vector<std::pair<RE::FormID, bool>>                       furniture;
-			std::vector<std::pair<RE::FormID, int>>                        notice;
-			std::vector<std::pair<RE::FormID, RE::FormID>>                 worn;
-			std::vector<std::pair<RE::FormID, RE::NiPointer<RE::BSLight>>> castLights;
-			std::vector<std::uint32_t>                                     artOn, artOff;
-			std::vector<ImpactOne>                                         impactGone;
-			std::vector<ImpactHang>                                        impactHang;
-			bool                                                           pick = false;
+			const LightKit::Cost::Scope                    cost(kCostSlot, "creature events");
+			const auto                                     s = SettingsNow();
+			std::vector<Loaded>                            loaded;
+			std::vector<RE::FormID>                        died, cast, calm, art;
+			std::vector<std::pair<RE::FormID, bool>>       furniture;
+			std::vector<std::pair<RE::FormID, int>>        notice;
+			std::vector<std::pair<RE::FormID, RE::FormID>> worn;
+			std::vector<RE::NiPointer<RE::Character>>      castLights;
+			std::vector<std::uint32_t>                     artOn, artOff;
+			std::vector<ImpactOne>                         impactGone;
+			std::vector<ImpactHang>                        impactHang;
+			bool                                           pick = false;
 			{
 				std::scoped_lock l{ gNoted.lock };
 				loaded.swap(gNoted.loaded);
@@ -1307,8 +1328,8 @@ namespace Plugin
 					pick = true;
 				}
 			}
-			for (const auto& [id, bs] : castLights) {
-				PutOutCastLight(id, bs);
+			for (const auto& actor : castLights) {
+				PutOutCastLights(actor.get());
 			}
 			for (auto& one : impactGone) {
 				TakeImpact(one, LightKit::Scene());
@@ -1414,6 +1435,28 @@ namespace Plugin
 			});
 		}
 
+		// the shader mod's shadows switched off: a glow past the game's four shadow lights would stay dark, so they are made again as plain
+		// ones. Its own window sends no event of the game as it closes, so a menu's close, a fight's change and her own cell change each ask
+		void AskShadows()
+		{
+			if (!ShadowSystem()) {
+				return;
+			}
+			static_cast<void>(Later("shader settings", []() {
+				if (!ShadowSystemSwitchedOff()) {
+					return;
+				}
+				RefreshStreams();  // a beam in the air gives its shadow light back
+				if (!NothingLit()) {
+					HangAgain();
+					// it takes the art lights out as well: made again on the art still playing, as behind a loading screen
+					LightArt({}, true);
+					RearmArt();
+					LookAtEveryone();
+				}
+			}));
+		}
+
 		// BSShadowLight::UpdateCamera on the omni shadow light (slot 0x10): asked of the caster each frame it may be drawn. Idle: one read.
 		// Out of view or past the game's shadow distance it is not drawn, so the plain light shows. Its front axis is turned straight
 		// down first: the game draws an omni shadow as two halves, split on the plane square to that axis (Signatures 231, 232), so the split
@@ -1443,7 +1486,7 @@ namespace Plugin
 						}
 						const auto  her = player->GetPosition();
 						const float own = CasterDistance(it->second, her);
-						if (std::ranges::any_of(gLit, [&](const auto& a_lit) { return a_lit.first != gCaster.id && CasterDistance(a_lit.second, her) * kCasterNearer < own; })) {
+						if (own >= kCasterReach || std::ranges::any_of(gLit, [&](const auto& a_lit) { return a_lit.first != gCaster.id && CasterDistance(a_lit.second, her) * kCasterNearer < own; })) {
 							Note([]() {});  // the task's end picks the caster again
 						}
 					});
@@ -1541,28 +1584,16 @@ namespace Plugin
 			return std::ranges::any_of(a_actor->GetActorRuntimeData().magicCasters, [](const auto* a_caster) { return a_caster && a_caster->light; });
 		}
 
-		// a creature of ours whose 3D goes while a caster still holds its casting light: each such light noted with it, put out on the main thread
+		// a creature of ours whose 3D goes while a caster still holds its casting light: noted and held, its lights read and put out on the main
+		// thread. No light is taken hold of here: this runs on any thread, and the main thread may be letting go of the same light
 		void NoteCastLights(RE::Character* a_actor)
 		{
-			std::vector<RE::NiPointer<RE::BSLight>> up;
-			for (auto* caster : a_actor->GetActorRuntimeData().magicCasters) {
-				if (caster && caster->light) {
-					up.push_back(caster->light);
-				}
-			}
-			if (up.empty()) {
-				return;
-			}
 			// an old world's casting light, while a save loads, goes with that world: no note holds it past the load
 			if (gSaveLoading.load(std::memory_order_acquire)) {
 				return;
 			}
-			const auto id = a_actor->GetFormID();
-			Note([&]() {
-				for (auto& bs : up) {
-					gNoted.castLights.emplace_back(id, std::move(bs));
-				}
-			});
+			RE::NiPointer<RE::Character> actor(a_actor);
+			Note([&]() { gNoted.castLights.push_back(std::move(actor)); });
 		}
 
 		// a character's 3D let go: Disable, a cell's unload and a replaced body come through this slot, a queued load's store does not
@@ -1579,7 +1610,7 @@ namespace Plugin
 				}
 				// a casting light still up as a creature of ours goes is the game's leftover: the caster slots' light pointers are read
 				// first (a few reads, the hook's idle path), the creature tables only for a body that leaves one up. Disable's 3D release runs off
-				// the main thread, so the light is taken here (the 1.0 game check: gated to the main thread, the matron's glow stayed)
+				// the main thread, so it is noted on any thread (the 1.0 game check: gated to the main thread, the matron's glow stayed)
 				if (!on && HasCastLight(a_this) && CouldLight(a_this)) {
 					Guarded("cast light at a body's end", [a_this]() { NoteCastLights(a_this); });
 				}
@@ -1902,6 +1933,7 @@ namespace Plugin
 				if (!a_event || !a_event->actor) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				AskShadows();
 				const auto state = a_event->newState.get();
 				const auto id = a_event->actor->GetFormID();
 				// every state is noted for dark until noticed (the task reads whether it is on); a calm one also ends a cast's keys. A creature
@@ -1936,6 +1968,7 @@ namespace Plugin
 			RE::BSEventNotifyControl ProcessEvent(const RE::BGSActorCellEvent* a_event, RE::BSTEventSource<RE::BGSActorCellEvent>*) override
 			{
 				if (a_event && a_event->flags.get() == RE::BGSActorCellEvent::CellFlag::kEnter) {
+					AskShadows();
 					Note([]() { gNoted.pick = true; });
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -1949,7 +1982,7 @@ namespace Plugin
 				}
 				const std::string_view name(a_event->menuName.c_str());
 				if (a_event->opening && name == RE::MainMenu::MENU_NAME) {
-					static_cast<void>(Later("main menu", []() { DropAll(); }));
+					static_cast<void>(Later("main menu", []() { DropLights(); }));
 				} else if (!a_event->opening && name == RE::LoadingMenu::MENU_NAME) {
 					static_cast<void>(Later("loading screen", []() {
 						static_cast<void>(ReadShadowSystemAgain());
@@ -1962,17 +1995,8 @@ namespace Plugin
 						RearmArt();
 						LookAtEveryone();
 					}));
-				} else if (!a_event->opening && ShadowSystem()) {
-					// the shader mod's shadows switched off: a glow past the game's four shadow lights would stay dark, so they are made again as plain ones
-					static_cast<void>(Later("shader settings", []() {
-						if (ShadowSystemSwitchedOff() && !NothingLit()) {
-							HangAgain();
-							// it takes the art lights out as well: made again on the art still playing, as behind a loading screen
-							LightArt({}, true);
-							RearmArt();
-							LookAtEveryone();
-						}
-					}));
+				} else if (!a_event->opening) {
+					AskShadows();
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -2174,6 +2198,7 @@ namespace Plugin
 
 	void DropLights()
 	{
+		std::vector<RE::NiPointer<RE::Character>> leaving;  // let go after the lock: an actor's last hold ends in our own body hook
 		DropObjectLights();
 		DropAll();
 		ForgetWornLights();
@@ -2194,7 +2219,7 @@ namespace Plugin
 			gNoted.impactGone.clear();
 			gNoted.worn.clear();
 			gNoted.furniture.clear();
-			gNoted.castLights.clear();
+			leaving.swap(gNoted.castLights);
 			gNoted.pick = false;
 		}
 		gLooking.clear();
@@ -2222,6 +2247,23 @@ namespace Plugin
 		}));
 	}
 
+	namespace
+	{
+		// a death's fade still on its way down, its rows still shown: it plays on by itself through a settings change
+		[[nodiscard]] bool Falling(const Lit& a_lit, const Anima::Settings& a_s)
+		{
+			if (!a_lit.dying || !a_s.deathFade) {
+				return false;
+			}
+			const auto shows = [&](const One& a_one) { return RowShows(a_one.row, a_s); };
+			const auto falls = [&](const One& a_one) {
+				const float end = a_one.fade * Anima::DeathShare(Anima::gTuning.deathFadeSeconds, true, Rows()[a_one.row].ember);
+				return a_one.light && a_one.light->GetLightRuntimeData().fade > end + a_one.fade * 0.02f;
+			};
+			return std::ranges::all_of(a_lit.lights, shows) && std::ranges::any_of(a_lit.lights, falls);
+		}
+	}
+
 	void ApplyNow(bool a_othersToo)
 	{
 		const auto s = SettingsNow();
@@ -2235,8 +2277,29 @@ namespace Plugin
 				still.insert_or_assign(id, lit.root);
 			}
 		}
-		DropCreatures();
+		// a surge under way is played again on the lights made with the new settings
+		std::vector<RE::FormID> casting;
+		for (const auto& [id, lit] : gLit) {
+			if (!lit.dying && lit.castAt && std::chrono::duration<float>(Clock::now() - *lit.castAt).count() < Anima::gTuning.surgeSeconds) {
+				casting.push_back(id);
+			}
+		}
+		auto* scene = LightKit::Scene();
+		std::erase_if(gLit, [&](auto& a_entry) {
+			if (Falling(a_entry.second, s)) {
+				return false;
+			}
+			Drop(a_entry.second, scene);
+			return true;
+		});
+		gLitCount = gLit.size();
+		DropArt();
 		Pick(s, still, false);
+		for (const auto id : casting) {
+			if (const auto it = gLit.find(id); it != gLit.end()) {
+				StartSurge(it->second, s);
+			}
+		}
 		PickCaster(s);
 		LightArt({}, true);
 		RearmArt();

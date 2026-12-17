@@ -950,6 +950,7 @@ namespace
 		CHECK(TranslationText::Usable("Brightness", "100 % Helligkeit", TranslationText::Shown::kText) &&
 			  !TranslationText::Usable("Brightness", "100 % Helligkeit") && !TranslationText::Usable("Brightness", "100%ige Helligkeit") &&
 			  !TranslationText::Usable("Lit %d", "%s beleuchtet"));
+		CHECK(TranslationText::Usable("100%.\r\nMore", "%100.\r\nDaha") && TranslationText::Usable("100%-\r\nMore", "100%-\nDaha"));
 		// a conversion after an unmatched brace is still read: a swapped one is refused both ways, a kept one taken
 		CHECK(!TranslationText::Usable("Count {%d", "Count {%s", TranslationText::Shown::kPrintf) &&
 			  !TranslationText::Usable("Count {%d", "Count {%s") && TranslationText::Usable("Count {%d", "Zahl {%d"));

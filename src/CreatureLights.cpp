@@ -47,8 +47,10 @@ namespace Plugin
 			RE::NiPointer<RE::NiFloatInterpolator> cast;  // its surge and flicker, made at its first cast
 			RE::NiPointer<RE::NiFloatInterpolator> half;  // its flicker at the search share, made the first time its fight searches
 			std::size_t                            row{ 0 };
-			float                                  fade{ 0.0f };    // what it shows at rest: the keys are built on this
-			bool                                   waits{ false };  // dark until noticed: its ease plays, and its flicker follows at the end
+			float                                  fade{ 0.0f };     // what it shows at rest: the keys are built on this
+			bool                                   waits{ false };   // dark until noticed: its ease plays, and its flicker follows at the end
+			bool                                   shadow{ false };  // hung as a shadow light
+			float                                  from{ 0.0f };     // a death's fade plays on it: the fade it fell from
 		};
 
 		struct Lit
@@ -61,11 +63,6 @@ namespace Plugin
 			bool                             loading{ false };  // hung on a body the game has not stored yet
 			std::optional<Clock::time_point> castAt;            // for the report only: no motion reads it
 			float                            notice{ 1.0f };    // dark until noticed: the share of its lights its fight gives now
-			struct Easing
-			{
-				Clock::time_point until;
-			};
-			std::optional<Easing> easing;  // its lights ease to that share until then
 		};
 
 		std::unordered_map<RE::FormID, Lit> gLit;  // main thread only
@@ -273,9 +270,9 @@ namespace Plugin
 			return interpolator;
 		}
 
-		// these keys on this light's dimmer from their start, made the first time; the game runs it from here on. Any keys played end the
-		// wait for an ease's hand-over: the caller that wants one sets it after
-		void Play(One& a_one, const RE::NiPointer<RE::NiFloatInterpolator>& a_keys, float a_seconds, bool a_loop)
+		// these keys on this light's dimmer from a_at seconds into them, made the first time; the game runs it from here on. Any keys played
+		// end the wait for an ease's hand-over: the caller that wants one sets it after
+		void Play(One& a_one, const RE::NiPointer<RE::NiFloatInterpolator>& a_keys, float a_seconds, bool a_loop, float a_at = 0.0f)
 		{
 			a_one.waits = false;
 			if (!a_keys || !a_one.light) {
@@ -296,10 +293,45 @@ namespace Plugin
 			a_one.dimmer->flags.reset(Time::kCycleType_Mask);
 			a_one.dimmer->flags.set(Time::kAnimType_AppInit, Time::kComputeScaledTime, a_loop ? Time::kCycleType_Loop : Time::kCycleType_Clamp);
 			a_one.dimmer->frequency = 1.0f;
-			a_one.dimmer->phase = 0.0f;
+			a_one.dimmer->phase = a_at;
 			a_one.dimmer->loKeyTime = 0.0f;
 			a_one.dimmer->hiKeyTime = a_seconds;
 			a_one.dimmer->Start(0.0f);
+		}
+
+		// how far into its keys a light's dimmer is, by the game's own count (Signatures 70824): a paused game moves neither
+		[[nodiscard]] float RanFor(const One& a_one)
+		{
+			const auto* dimmer = a_one.dimmer.get();
+			return !dimmer ? 0.0f : dimmer->phase + (dimmer->lastTime == Anima::kNotRunYet ? 0.0f : dimmer->weightedLastTime);
+		}
+
+		// its keys, played once, have come to their end (no dimmer: none play)
+		[[nodiscard]] bool KeysOver(const One& a_one)
+		{
+			return !a_one.dimmer || Anima::KeysRunOut(a_one.dimmer->lastTime, RanFor(a_one), a_one.dimmer->hiKeyTime);
+		}
+
+		// keys a second light plays beside the first: each interpolator keeps its own place in them
+		[[nodiscard]] RE::NiPointer<RE::NiFloatInterpolator> SameKeys(const RE::NiFloatInterpolator* a_keys)
+		{
+			RE::NiPointer<RE::NiFloatInterpolator> same(a_keys && a_keys->floatData ? NewInterpolator() : nullptr);
+			if (same) {
+				same->floatData = a_keys->floatData;
+			}
+			return same;
+		}
+
+		// a light plays what another of the same row plays now, from the same point: its flicker, or an ease or a surge under way
+		void PlayAlong(One& a_one, const One& a_with)
+		{
+			a_one.loop = SameKeys(a_with.loop.get());
+			if (!a_with.dimmer) {
+				return;
+			}
+			const auto* keys = static_cast<const RE::NiFloatInterpolator*>(a_with.dimmer->GetInterpolator());  // Play put it there
+			Play(a_one, SameKeys(keys), a_with.dimmer->hiKeyTime, !a_with.dimmer->flags.any(RE::NiTimeController::Flag::kCycleType_Clamp), RanFor(a_with));
+			a_one.waits = a_with.waits;
 		}
 
 		[[nodiscard]] Pulse::Kind ShapeOf(const Anima::Row& a_row, const Anima::Settings& a_s)
@@ -396,6 +428,12 @@ namespace Plugin
 					data.ambient = LightKit::Tenth(color);
 				}
 			}
+		}
+
+		// a glow hangs as a shadow light where the shader mod gives many lights a shadow
+		[[nodiscard]] bool CastsItself(const Anima::Row& a_row, const Anima::Settings& a_s)
+		{
+			return a_s.shadows && ShadowSystem() && a_row.kind == Anima::Kind::kGlow;
 		}
 
 		// the bone a row's light hangs on: the first of its nodes the creature's skeleton has, nullptr when it has none of them
@@ -702,15 +740,16 @@ namespace Plugin
 					Dress(light, row, strength, a_s, PickedColor(i));
 					// not portal strict: a creature's glow goes through doorways with it. A scene that refuses the shadow light still takes the
 					// plain one
-					const bool                 cast = a_s.shadows && ShadowSystem() && row.kind == Anima::Kind::kGlow;
-					RE::NiPointer<RE::BSLight> bs(LightKit::Hang(node, light, scene, 1.0f, false, cast));
-					if (!bs && cast) {
+					bool                       shadow = CastsItself(row, a_s);
+					RE::NiPointer<RE::BSLight> bs(LightKit::Hang(node, light, scene, 1.0f, false, shadow));
+					if (!bs && shadow) {
+						shadow = false;
 						bs.reset(LightKit::Hang(node, light, scene, 1.0f, false));
 					}
 					if (!bs) {
 						continue;
 					}
-					One one{ RE::NiPointer<RE::NiPointLight>(light), bs, {}, {}, {}, {}, i, light->GetLightRuntimeData().fade, false };
+					One one{ RE::NiPointer<RE::NiPointLight>(light), bs, {}, {}, {}, {}, i, light->GetLightRuntimeData().fade, false, shadow, 0.0f };
 					if (const auto shape = ShapeOf(row, a_s); !lit.dying && shape != Pulse::Kind::kNone) {
 						one.loop = MakeKeys(Anima::FadeKeys(one.fade, shape, lit.seed, Anima::kLoopSeconds, false));
 						Play(one, one.loop, Anima::kLoopSeconds, true);
@@ -771,8 +810,6 @@ namespace Plugin
 			ForgetCaster();
 		}
 
-		void HandOverSoon();
-
 		// the nearest glowing creature takes the caster: after every burst of notes, a settings change and a loading screen, and when the one
 		// that has it sees another clearly nearer (CasterStep). Its light is one more of that creature's lights, so its flicker, surge and
 		// death run on it as on the plain one
@@ -824,27 +861,14 @@ namespace Plugin
 			if (!bs) {
 				return;
 			}
-			One one{ RE::NiPointer<RE::NiPointLight>(light), bs, {}, {}, {}, {}, row, light->GetLightRuntimeData().fade, false };
-			if (const auto shape = ShapeOf(r, a_s); shape != Pulse::Kind::kNone) {
-				one.loop = MakeKeys(Anima::FadeKeys(one.fade, shape, lit.seed, Anima::kLoopSeconds, false));
-				Play(one, one.loop, Anima::kLoopSeconds, true);
-			}
-			// the glow it stands in for may still be easing up (dark until noticed): the caster's light takes the ease up where the glow is
-			if (const float shown = plain->GetLightRuntimeData().fade; lit.easing && Clock::now() < lit.easing->until && shown < one.fade) {
-				const auto keys = Anima::NoticeKeys(one.fade, ShapeOf(r, a_s), lit.seed, shown, 1.0f);
-				if (const auto played = MakeKeys(keys)) {
-					Play(one, played, keys.back().time, false);
-					one.waits = Anima::HandsOver(ShapeOf(r, a_s), 1.0f);
-				}
-			}
-			const bool waits = one.waits;
+			One one{ RE::NiPointer<RE::NiPointLight>(light), bs, {}, {}, {}, {}, row, light->GetLightRuntimeData().fade, false, true, 0.0f };
+			// the glow it stands in for may be in the middle of an ease or a surge: the caster goes on from there with it. An ease that waits
+			// for its hand-over has the glow's look running already (LookAtEases), which finds this one too
+			light->GetLightRuntimeData().fade = plain->GetLightRuntimeData().fade;
+			PlayAlong(one, *glow);
 			gCaster = { .id = best, .plain = plain, .light = one.light, .drawn = Clock::now(), .looks = 0 };
 			gCasterLight.store(bs.get(), std::memory_order_relaxed);
 			lit.lights.push_back(std::move(one));
-			if (waits) {
-				gHandOverRan = 0.0f;
-				HandOverSoon();
-			}
 		}
 
 		// a dying creature's lights have run out (no ember): nothing left to show
@@ -992,6 +1016,7 @@ namespace Plugin
 				const float now = one.light ? one.light->GetLightRuntimeData().fade : one.fade;
 				if (const auto keys = MakeKeys(Anima::DeathKeys(now, end, a_s.deathFade))) {
 					Play(one, keys, a_s.deathFade ? Anima::gTuning.deathFadeSeconds : 0.05f, false);
+					one.from = now;
 				} else if (one.light) {
 					if (one.dimmer) {
 						one.dimmer->Stop();  // its flicker would write over the end
@@ -1005,8 +1030,67 @@ namespace Plugin
 			}
 		}
 
-		// a cast's surge: up fast and back down, then the flicker it had (a light with no flicker just ends on its own fade)
-		void StartSurge(Lit& a_lit, const Anima::Settings& a_s)
+		// a death's fade still on its way down, its rows still shown: it plays on through a settings change (RedressFall)
+		[[nodiscard]] bool Falling(const Lit& a_lit, const Anima::Settings& a_s)
+		{
+			return a_lit.dying && a_s.deathFade && std::ranges::all_of(a_lit.lights, [&](const One& a_one) { return RowShows(a_one.row, a_s); }) &&
+			       std::ranges::any_of(a_lit.lights, [](const One& a_one) { return a_one.from > 0.0f && !KeysOver(a_one); });
+		}
+
+		// its lights take the new strength, reach, color and shadow in the middle of the fall, which goes on from the same point
+		void RedressFall(Lit& a_lit, const Anima::Settings& a_s)
+		{
+			auto* scene = LightKit::Scene();
+			for (auto& one : a_lit.lights) {
+				if (!one.light || one.light == gCaster.light) {
+					continue;
+				}
+				const auto& row = Rows()[one.row];
+				const float ran = RanFor(one);
+				const float shown = one.light->GetLightRuntimeData().fade;
+				const float was = one.fade;
+				// a light is a shadow light or a plain one for as long as the scene has it
+				if (const bool shadow = CastsItself(row, a_s); shadow != one.shadow && one.light->parent) {
+					if (auto* light = LightKit::CloneLight()) {
+						light->name = kName;
+						light->local = one.light->local;
+						light->GetLightRuntimeData().radius.x = -1.0f;  // the clone's own may equal ours: Dress attenuates it at once
+						Dress(light, row, RowStrength(row, a_s), a_s, PickedColor(one.row));
+						if (RE::NiPointer<RE::BSLight> bs(LightKit::Hang(one.light->parent, light, scene, 1.0f, false, shadow)); bs) {
+							LightKit::TakeOff(scene, one.bs);
+							one.light->parent->DetachChild(one.light.get());
+							one.dimmer.reset();
+							one.light.reset(light);
+							one.bs = bs;
+							one.shadow = shadow;
+						}
+					}
+				}
+				Dress(one.light.get(), row, RowStrength(row, a_s), a_s, PickedColor(one.row));
+				auto& fade = one.light->GetLightRuntimeData().fade;
+				one.fade = fade;
+				const float by = was > 0.0f ? one.fade / was : 1.0f;
+				one.from *= by;
+				fade = shown * by;
+				const float end = one.fade * Anima::DeathShare(Anima::gTuning.deathFadeSeconds, true, row.ember);
+				Play(one, MakeKeys(Anima::DeathKeys(one.from, end, true)), Anima::gTuning.deathFadeSeconds, false, ran);
+			}
+		}
+
+		// how far into a cast's surge its lights are, nothing when none plays
+		[[nodiscard]] std::optional<float> SurgeRan(const Lit& a_lit)
+		{
+			for (const auto& one : a_lit.lights) {
+				if (one.cast && one.dimmer && one.dimmer->GetInterpolator() == one.cast.get() && RanFor(one) < Anima::gTuning.surgeSeconds) {
+					return RanFor(one);
+				}
+			}
+			return std::nullopt;
+		}
+
+		// a cast's surge: up fast and back down, then the flicker it had (a light with no flicker just ends on its own fade). a_at: how far
+		// into it a surge under way already was
+		void StartSurge(Lit& a_lit, const Anima::Settings& a_s, float a_at = 0.0f)
 		{
 			// dark until noticed holds it below full: a cast out of a fight (a summon's buff, a spriggan's heal) leaves it as its fight has it
 			if (a_lit.dying || !a_s.surge || (a_s.noticed && a_lit.notice < 1.0f)) {
@@ -1020,9 +1104,11 @@ namespace Plugin
 				if (!one.cast) {
 					one.cast = MakeKeys(Anima::FadeKeys(one.fade, shape, a_lit.seed, seconds, true));
 				}
-				Play(one, one.cast, seconds, loops);
+				Play(one, one.cast, seconds, loops, a_at);
 			}
 		}
+
+		void HandOverSoon();
 
 		// dark until noticed: its lights ease to the share its fight gives (the game's combat state) and hold there, or flicker on at it
 		void ApplyNotice(Lit& a_lit, float a_share, const Anima::Settings& a_s, bool a_snap)
@@ -1032,7 +1118,6 @@ namespace Plugin
 			}
 			const float known = a_snap ? a_share : a_lit.notice;
 			bool        waits = false;
-			float       longest = 0.0f;
 			for (auto& one : a_lit.lights) {
 				// a change part way through an ease starts at the fade the light shows, never at the share it was heading for
 				const float start = a_snap || !one.light ? one.fade * known : Anima::StartFade(one.light->GetLightRuntimeData().fade, one.fade, known);
@@ -1040,7 +1125,6 @@ namespace Plugin
 				const auto  keys = Anima::NoticeKeys(one.fade, shape, a_lit.seed, start, a_share);
 				if (const auto played = MakeKeys(keys)) {
 					Play(one, played, keys.back().time, false);
-					longest = (std::max)(longest, keys.back().time);
 					// one dimmer cannot play the ease and then loop (ComputeScaledTime 70824): its flicker is handed over at the ease's end
 					one.waits = Anima::HandsOver(shape, a_share);
 					waits = waits || one.waits;
@@ -1054,10 +1138,6 @@ namespace Plugin
 				}
 			}
 			a_lit.notice = a_share;
-			a_lit.easing.reset();
-			if (!a_snap && longest > 0.0f) {
-				a_lit.easing = Lit::Easing{ Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(longest)) };
-			}
 			if (waits) {
 				gHandOverRan = 0.0f;
 				HandOverSoon();
@@ -1080,7 +1160,7 @@ namespace Plugin
 					if (!one.waits) {
 						continue;
 					}
-					if (!one.dimmer || !Anima::KeysRunOut(one.dimmer->lastTime, one.dimmer->weightedLastTime, one.dimmer->hiKeyTime)) {
+					if (!one.dimmer || !KeysOver(one)) {
 						one.waits = one.dimmer && !last;
 						waiting = waiting || one.waits;
 						continue;
@@ -1443,16 +1523,8 @@ namespace Plugin
 				return;
 			}
 			static_cast<void>(Later("shader settings", []() {
-				if (!ShadowSystemSwitchedOff()) {
-					return;
-				}
-				RefreshStreams();  // a beam in the air gives its shadow light back
-				if (!NothingLit()) {
-					HangAgain();
-					// it takes the art lights out as well: made again on the art still playing, as behind a loading screen
-					LightArt({}, true);
-					RearmArt();
-					LookAtEveryone();
+				if (ShadowSystemSwitchedOff()) {
+					ApplyNow(true);  // as a changed setting: a death's fade, a surge and a splash's light go on
 				}
 			}));
 		}
@@ -1593,7 +1665,12 @@ namespace Plugin
 				return;
 			}
 			RE::NiPointer<RE::Character> actor(a_actor);
-			Note([&]() { gNoted.castLights.push_back(std::move(actor)); });
+			Note([&]() {
+				// read again under gNoted.lock, as Load3D's note is: a save's pre-load clears the notes under it
+				if (!gSaveLoading.load(std::memory_order_acquire)) {
+					gNoted.castLights.push_back(std::move(actor));
+				}
+			});
 		}
 
 		// a character's 3D let go: Disable, a cell's unload and a replaced body come through this slot, a queued load's store does not
@@ -2247,23 +2324,6 @@ namespace Plugin
 		}));
 	}
 
-	namespace
-	{
-		// a death's fade still on its way down, its rows still shown: it plays on by itself through a settings change
-		[[nodiscard]] bool Falling(const Lit& a_lit, const Anima::Settings& a_s)
-		{
-			if (!a_lit.dying || !a_s.deathFade) {
-				return false;
-			}
-			const auto shows = [&](const One& a_one) { return RowShows(a_one.row, a_s); };
-			const auto falls = [&](const One& a_one) {
-				const float end = a_one.fade * Anima::DeathShare(Anima::gTuning.deathFadeSeconds, true, Rows()[a_one.row].ember);
-				return a_one.light && a_one.light->GetLightRuntimeData().fade > end + a_one.fade * 0.02f;
-			};
-			return std::ranges::all_of(a_lit.lights, shows) && std::ranges::any_of(a_lit.lights, falls);
-		}
-	}
-
 	void ApplyNow(bool a_othersToo)
 	{
 		const auto s = SettingsNow();
@@ -2277,16 +2337,17 @@ namespace Plugin
 				still.insert_or_assign(id, lit.root);
 			}
 		}
-		// a surge under way is played again on the lights made with the new settings
-		std::vector<RE::FormID> casting;
+		// a surge under way goes on, from where it was, on the lights made with the new settings
+		std::vector<std::pair<RE::FormID, float>> casting;
 		for (const auto& [id, lit] : gLit) {
-			if (!lit.dying && lit.castAt && std::chrono::duration<float>(Clock::now() - *lit.castAt).count() < Anima::gTuning.surgeSeconds) {
-				casting.push_back(id);
+			if (const auto ran = SurgeRan(lit)) {
+				casting.emplace_back(id, *ran);
 			}
 		}
 		auto* scene = LightKit::Scene();
 		std::erase_if(gLit, [&](auto& a_entry) {
 			if (Falling(a_entry.second, s)) {
+				RedressFall(a_entry.second, s);
 				return false;
 			}
 			Drop(a_entry.second, scene);
@@ -2295,9 +2356,9 @@ namespace Plugin
 		gLitCount = gLit.size();
 		DropArt();
 		Pick(s, still, false);
-		for (const auto id : casting) {
+		for (const auto& [id, ran] : casting) {
 			if (const auto it = gLit.find(id); it != gLit.end()) {
-				StartSurge(it->second, s);
+				StartSurge(it->second, s, ran);
 			}
 		}
 		PickCaster(s);

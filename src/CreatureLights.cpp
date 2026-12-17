@@ -1030,15 +1030,18 @@ namespace Plugin
 			}
 		}
 
-		// a death's fade still on its way down, its rows still shown: it plays on through a settings change (RedressFall)
+		// a death's fade still on its way down, its rows still shown and its creature still ours to light: it plays on through a settings
+		// change (RedressFall)
 		[[nodiscard]] bool Falling(const Lit& a_lit, const Anima::Settings& a_s)
 		{
-			return a_lit.dying && a_s.deathFade && std::ranges::all_of(a_lit.lights, [&](const One& a_one) { return RowShows(a_one.row, a_s); }) &&
+			const auto actor = a_lit.actor.get();
+			return a_lit.dying && a_s.deathFade && actor && !GivenToThem(actor.get(), a_s) && std::ranges::all_of(a_lit.lights, [&](const One& a_one) { return RowShows(a_one.row, a_s); }) &&
 			       std::ranges::any_of(a_lit.lights, [](const One& a_one) { return a_one.from > 0.0f && !KeysOver(a_one); });
 		}
 
-		// its lights take the new strength, reach, color and shadow in the middle of the fall, which goes on from the same point
-		void RedressFall(Lit& a_lit, const Anima::Settings& a_s)
+		// its lights take the new strength, reach, color and shadow in the middle of the fall, which goes on from the same point; false when the
+		// scene would not take one the way it has to hang now, so the caller makes them anew
+		[[nodiscard]] bool RedressFall(Lit& a_lit, const Anima::Settings& a_s)
 		{
 			auto* scene = LightKit::Scene();
 			for (auto& one : a_lit.lights) {
@@ -1065,6 +1068,9 @@ namespace Plugin
 							one.shadow = shadow;
 						}
 					}
+					if (one.shadow != shadow) {
+						return false;
+					}
 				}
 				Dress(one.light.get(), row, RowStrength(row, a_s), a_s, PickedColor(one.row));
 				auto& fade = one.light->GetLightRuntimeData().fade;
@@ -1075,6 +1081,7 @@ namespace Plugin
 				const float end = one.fade * Anima::DeathShare(Anima::gTuning.deathFadeSeconds, true, row.ember);
 				Play(one, MakeKeys(Anima::DeathKeys(one.from, end, true)), Anima::gTuning.deathFadeSeconds, false, ran);
 			}
+			return true;
 		}
 
 		// how far into a cast's surge its lights are, nothing when none plays
@@ -1222,6 +1229,13 @@ namespace Plugin
 			RE::NiPointer<RE::NiAVObject> node;
 		};
 
+		// a creature whose body went with casting lights up: it and those lights' addresses, which are compared and never read
+		struct CastLeft
+		{
+			RE::NiPointer<RE::Character>  actor;
+			std::array<std::uintptr_t, 4> lights{};
+		};
+
 		// what the game's events noted for the main thread: a sink only writes a form id here (it may run on a job thread)
 		struct Noted
 		{
@@ -1239,9 +1253,9 @@ namespace Plugin
 			std::vector<std::pair<RE::FormID, RE::FormID>> worn;       // id, the ability's effect that carries a light
 			std::vector<std::pair<RE::FormID, bool>>       furniture;  // id, true = got up (AsleepUndead)
 			// a casting light still up when its caster's 3D went: the game leaves it in the scene with nobody there
-			std::vector<RE::NiPointer<RE::Character>> castLights;
-			bool                                      pick{ false };  // her cell changed, or a creature finished dying
-			std::atomic<bool>                         any{ false };
+			std::vector<CastLeft> castLights;
+			bool                  pick{ false };  // her cell changed, or a creature finished dying
+			std::atomic<bool>     any{ false };
 		};
 		Noted gNoted;
 		// gSaveLoading (Plugin.h): between a save's pre-load and its post-load a note that holds a game object (a carried body, an old
@@ -1344,16 +1358,54 @@ namespace Plugin
 		// a creature that went in the middle of a cast (a summon running out, Disable, its cell unloading) leaves its casting light in the
 		// scene with nobody there, lighting the ground. Out of the scene first, then its caster lets go of it: a BSLight that is
 		// still held keeps lighting the geometry it touched (the plugin framework section 7)
-		// Main thread, where everything of its casters is read (Lingering Light Fix's way): a body back by now keeps what they hold
-		void PutOutCastLights(RE::Character* a_actor)
+		// Main thread, where everything of its casters is read (Lingering Light Fix's way): a body back by now keeps what they hold. A caster
+		// that casts again lets go of the old light with no word to the scene (34151 +0xF6), so each light noted at the body's end that no
+		// caster holds any more is looked for in the scene's own lists, and taken off where it hangs under nothing in the world
+		void PutOutCastLights(const CastLeft& a_left)
 		{
-			if (!a_actor || a_actor->Is3DLoaded()) {
+			auto* scene = LightKit::Scene();
+			if (!a_left.actor || !scene) {
 				return;
 			}
-			for (auto* caster : a_actor->GetActorRuntimeData().magicCasters) {
-				if (caster && caster->light) {
-					LightKit::TakeOff(LightKit::Scene(), caster->light);
+			auto& casters = a_left.actor->GetActorRuntimeData().magicCasters;
+			for (auto* caster : casters) {
+				if (caster && caster->light && !a_left.actor->Is3DLoaded()) {
+					LightKit::TakeOff(scene, caster->light);
 					caster->light.reset();
+					++gCastLightsOut;
+				}
+			}
+			const auto held = [&](std::uintptr_t a_light) {
+				return std::ranges::any_of(casters, [&](const auto* a_caster) { return a_caster && reinterpret_cast<std::uintptr_t>(a_caster->light.get()) == a_light; });
+			};
+			const auto inTheWorld = [&](const RE::NiAVObject* a_light) {
+				const RE::NiAVObject* at = a_light;
+				while (at && at != scene) {
+					at = at->parent;
+				}
+				return at != nullptr;
+			};
+			for (const auto light : a_left.lights) {
+				if (!light || held(light)) {
+					continue;
+				}
+				RE::NiPointer<RE::BSLight> left;
+				{
+					auto&                     data = scene->GetRuntimeData();
+					const RE::BSSpinLockGuard guard(data.lightQueueLock);
+					const auto                look = [&](const auto& a_list) {
+						for (const auto& one : a_list) {
+							if (reinterpret_cast<std::uintptr_t>(static_cast<const RE::BSLight*>(one.get())) == light) {
+								left.reset(one.get());
+							}
+						}
+					};
+					look(data.activeLights);
+					look(data.activeShadowLights);
+					look(data.lightQueueAdd);
+				}
+				if (left && !inTheWorld(left->light.get())) {
+					LightKit::TakeOff(scene, left);
 					++gCastLightsOut;
 				}
 			}
@@ -1371,7 +1423,7 @@ namespace Plugin
 			std::vector<std::pair<RE::FormID, bool>>       furniture;
 			std::vector<std::pair<RE::FormID, int>>        notice;
 			std::vector<std::pair<RE::FormID, RE::FormID>> worn;
-			std::vector<RE::NiPointer<RE::Character>>      castLights;
+			std::vector<CastLeft>                          castLights;
 			std::vector<std::uint32_t>                     artOn, artOff;
 			std::vector<ImpactOne>                         impactGone;
 			std::vector<ImpactHang>                        impactHang;
@@ -1408,8 +1460,8 @@ namespace Plugin
 					pick = true;
 				}
 			}
-			for (const auto& actor : castLights) {
-				PutOutCastLights(actor.get());
+			for (const auto& left : castLights) {
+				PutOutCastLights(left);
 			}
 			for (auto& one : impactGone) {
 				TakeImpact(one, LightKit::Scene());
@@ -1657,18 +1709,23 @@ namespace Plugin
 		}
 
 		// a creature of ours whose 3D goes while a caster still holds its casting light: noted and held, its lights read and put out on the main
-		// thread. No light is taken hold of here: this runs on any thread, and the main thread may be letting go of the same light
+		// thread. No light is taken hold of here, only its address noted: this runs on any thread, and the main thread may be letting go of it
 		void NoteCastLights(RE::Character* a_actor)
 		{
 			// an old world's casting light, while a save loads, goes with that world: no note holds it past the load
 			if (gSaveLoading.load(std::memory_order_acquire)) {
 				return;
 			}
-			RE::NiPointer<RE::Character> actor(a_actor);
+			CastLeft left{ RE::NiPointer<RE::Character>(a_actor), {} };
+			for (std::size_t i = 0; const auto* caster : a_actor->GetActorRuntimeData().magicCasters) {
+				if (caster && i < left.lights.size()) {
+					left.lights[i++] = reinterpret_cast<std::uintptr_t>(caster->light.get());
+				}
+			}
 			Note([&]() {
 				// read again under gNoted.lock, as Load3D's note is: a save's pre-load clears the notes under it
 				if (!gSaveLoading.load(std::memory_order_acquire)) {
-					gNoted.castLights.push_back(std::move(actor));
+					gNoted.castLights.push_back(std::move(left));
 				}
 			});
 		}
@@ -2275,7 +2332,7 @@ namespace Plugin
 
 	void DropLights()
 	{
-		std::vector<RE::NiPointer<RE::Character>> leaving;  // let go after the lock: an actor's last hold ends in our own body hook
+		std::vector<CastLeft> leaving;  // let go after the lock: an actor's last hold ends in our own body hook
 		DropObjectLights();
 		DropAll();
 		ForgetWornLights();
@@ -2346,8 +2403,7 @@ namespace Plugin
 		}
 		auto* scene = LightKit::Scene();
 		std::erase_if(gLit, [&](auto& a_entry) {
-			if (Falling(a_entry.second, s)) {
-				RedressFall(a_entry.second, s);
+			if (Falling(a_entry.second, s) && RedressFall(a_entry.second, s)) {
 				return false;
 			}
 			Drop(a_entry.second, scene);

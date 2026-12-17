@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 74;
+	inline constexpr int kCount = 76;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -121,10 +121,11 @@ namespace AdvancedSettingsChecks
 		const auto good = ReadText("\xEF\xBB\xBF; a note\n[lights]\n  COUNT = 7.6 ; seven\nswing=0.5\n\n# another\n[FADE]\nseconds=2.25\n");
 		ADVANCED_CHECK(good.complete && good.read == 3 && good.warnings.empty());
 		ADVANCED_CHECK(good.values[0] == 8.0f && good.values[1] == 0.5f && good.values[2] == 2.25f);
-		// out of range: clamped and named; not a number: the value it had and named; the same key twice: the first
-		const auto bad = ReadText("[Lights]\nCount=99\nSwing=fast\nSwing=1.5\n[Fade]\nSeconds=-3\n");
-		ADVANCED_CHECK(bad.values[0] == 32.0f && bad.values[1] == 1.0f && bad.values[2] == 0.5f);
-		ADVANCED_CHECK(bad.warnings.size() == 4 && bad.read == 2);
+		// out of range: clamped and named; not a number: named, the value it had stays until a later line of the same key gives one; the same
+		// key twice with a number: the first
+		const auto bad = ReadText("[Lights]\nCount=99\nCount=4\nSwing=fast\nSwing=1.5\n[Fade]\nSeconds=-3\n");
+		ADVANCED_CHECK(bad.values[0] == 32.0f && bad.values[1] == 1.5f && bad.values[2] == 0.5f);
+		ADVANCED_CHECK(bad.warnings.size() == 4 && bad.read == 3 && ReadText("[Lights]\nSwing=fast\n").values[1] == 1.0f);
 		// a key in the wrong section (read where it belongs, the same key again later is written twice), and a line with no =: named, and
 		// the file is written again
 		const auto odd = ReadText("[Fade]\nCount=3\n[Lights]\nCount=5\nSwing=1\nWhat\n[Fade]\nSeconds=4\n");
@@ -165,6 +166,14 @@ namespace AdvancedSettingsChecks
 		ADVANCED_CHECK(dip("[Lights]\nDip=0\n").warnings.empty() && dip("[Lights]\nDip=-1e-400\n").warnings.empty());
 		// a whole value just under a half rounds down, as it is written
 		ADVANCED_CHECK(ReadText("[Lights]\nCount=7.4999997615814208\n").values[0] == 7.0f && ReadText("[Lights]\nCount=7.5\n").values[0] == 8.0f);
+		// ... also when it is so close that it reads as the half itself, above zero and below it
+		ADVANCED_CHECK(ReadText("[Lights]\nCount=7.49999999999999999\n").values[0] == 7.0f && ReadText("[Lights]\nCount=7.50000000000000001\n").values[0] == 8.0f);
+		constexpr std::array<AdvancedSettings::Knob, 1> kSteps{ { { "Lights", "Steps", "How many steps.", 0.0f, -20.0f, 20.0f, true, false } } };
+		const auto                                      steps = [&kSteps](const char* a_text) {
+			std::istringstream in(a_text);
+			return AdvancedSettings::Read(in, kSteps).values[0];
+		};
+		ADVANCED_CHECK(steps("[Lights]\nSteps=-7.49999999999999999\n") == -7.0f && steps("[Lights]\nSteps=-7.5\n") == -8.0f);
 		// a whole limit past a float's whole numbers: the value the file writes for it is inside, one less is not
 		constexpr std::array<AdvancedSettings::Knob, 1> kHuge{ { { "Lights", "Huge", "A very large count.", 1e12f, 1e12f, 2e12f, true, false } } };
 		std::istringstream                              atLimit("[Lights]\nHuge=999999995904\n"), underLimit("[Lights]\nHuge=999999995903\n");

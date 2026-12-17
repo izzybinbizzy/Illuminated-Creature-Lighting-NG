@@ -1040,7 +1040,7 @@ namespace Plugin
 		}
 
 		// its lights take the new strength, reach, color and shadow in the middle of the fall, which goes on from the same point; false when the
-		// scene would not take one the way it has to hang now, so the caller makes them anew
+		// scene would not take one the way it has to hang now, or its fall cannot be played on, so the caller makes them anew
 		[[nodiscard]] bool RedressFall(Lit& a_lit, const Anima::Settings& a_s)
 		{
 			auto* scene = LightKit::Scene();
@@ -1079,7 +1079,11 @@ namespace Plugin
 				one.from *= by;
 				fade = shown * by;
 				const float end = one.fade * Anima::DeathShare(Anima::gTuning.deathFadeSeconds, true, row.ember);
-				Play(one, MakeKeys(Anima::DeathKeys(one.from, end, true)), Anima::gTuning.deathFadeSeconds, false, ran);
+				const auto  keys = MakeKeys(Anima::DeathKeys(one.from, end, true));
+				Play(one, keys, Anima::gTuning.deathFadeSeconds, false, ran);
+				if (!keys || !one.dimmer) {
+					return false;  // nothing plays it down: the caller makes it anew
+				}
 			}
 			return true;
 		}
@@ -1103,7 +1107,7 @@ namespace Plugin
 			if (a_lit.dying || !a_s.surge || (a_s.noticed && a_lit.notice < 1.0f)) {
 				return;
 			}
-			a_lit.castAt = Clock::now();
+			a_lit.castAt = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(a_at));
 			for (auto& one : a_lit.lights) {
 				const auto shape = ShapeOf(Rows()[one.row], a_s);
 				const bool loops = shape != Pulse::Kind::kNone;

@@ -1715,7 +1715,7 @@ namespace Plugin
 		}
 
 		// a creature of ours whose 3D goes while a caster still holds its casting light: noted and held with its lights, put out on the main
-		// thread. The Character's destructor reaches this slot at a count of zero (1.6.1170: 40288 > 37175 > 37176 +0x2ED > 12358 +0x68), so
+		// thread. This runs on any thread, so each light is held out of the scene's lists, never off its caster. The Character's destructor reaches this slot at a count of zero (1.6.1170: 40288 > 37175 > 37176 +0x2ED > 12358 +0x68), so
 		// the actor is taken only while it is alive: a pointer taken then would delete it a second time
 		void NoteCastLights(RE::Character* a_actor)
 		{
@@ -1729,7 +1729,7 @@ namespace Plugin
 			}
 			for (std::size_t i = 0; const auto* caster : a_actor->GetActorRuntimeData().magicCasters) {
 				if (caster && i < left.lights.size()) {
-					left.lights[i++] = caster->light;
+					left.lights[i++] = LightKit::HeldByScene(caster->light.get());
 				}
 			}
 			Note([&]() {

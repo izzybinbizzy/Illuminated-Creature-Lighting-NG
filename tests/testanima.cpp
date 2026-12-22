@@ -328,6 +328,12 @@ namespace
 		CHECK(Anima::NamesKey("  shadows = 0\r\n", "Shadows"));
 		CHECK(!Anima::NamesKey("", "Shadows"));
 		CHECK(Anima::NamesKey("\xEF\xBB\xBFShadows=0\n", "Shadows"));
+		// both readers pass over the same marks: a line one of them cannot read is no line for the other
+		const std::string  marks = "\xEF\xBB\xBF\xEF\xBB\xBF\xEF\xBB\xBFShadows=0\n";
+		std::istringstream marked(marks);
+		Anima::Settings    m;
+		CHECK(Anima::ReadSettings(marked, m) == 0);
+		CHECK(!Anima::NamesKey(marks, "Shadows"));
 
 		// a creature's own switch: every creature is on until switched off; off ones go through the file one line each, and back on
 		// leaves no line (an older file with no such line reads with every creature on)

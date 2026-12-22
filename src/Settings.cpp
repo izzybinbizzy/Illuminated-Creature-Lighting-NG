@@ -41,6 +41,22 @@ namespace Plugin
 			a_s.brightness = Anima::SnapPercent(a_s.brightness, Anima::kBrightnessMin, Anima::kBrightnessMax);
 			a_s.reach = Anima::SnapPercent(a_s.reach, Anima::kReachMin, Anima::kReachMax);
 		}
+
+		// the Shadows choice into its own file; false when it was not written (logged)
+		bool KeepShadows(bool a_on)
+		{
+			if (gShadowsUnread) {
+				return false;
+			}
+			std::ostringstream kept;
+			kept << "; Illuminated - Creature Lighting NG - the Shadows choice, kept apart from Settings.ini (an older version saves that file without it)." << '\n'
+				 << "Shadows=" << (a_on ? 1 : 0) << '\n';
+			const int cause = SettingsFile::Save(kShadowsPath, kept, gShadowsFresh);
+			if (cause != 0) {
+				SKSE::log::warn("settings: {} could not be written ({})", kShadowsPath, SettingsFile::Cause(cause));
+			}
+			return cause == 0;
+		}
 	}
 
 	void LoadSettings()
@@ -56,22 +72,28 @@ namespace Plugin
 		}
 		auto            in = SettingsFile::Lines(file.text);
 		Anima::Settings read;
-		const auto      keys = Anima::ReadSettings(in, read);
-		// a Settings.ini an older version saved has no Shadows line: the choice kept apart is taken instead
-		if (file.state != SettingsFile::State::kAbsent && !file.Unreadable() && !Anima::NamesKey(file.text, "Shadows")) {
-			const auto kept = SettingsFile::Whole(kShadowsPath);
-			if (kept.Unreadable()) {
+		// a Settings.ini an older version saved has no Shadows line: the choice kept apart stands until a line of its own says otherwise
+		const bool named = Anima::NamesKey(file.text, "Shadows");
+		bool       behind = false;  // the file kept apart does not hold the choice Settings.ini names
+		if (file.state != SettingsFile::State::kAbsent && !file.Unreadable()) {
+			const auto      kept = SettingsFile::Whole(kShadowsPath);
+			auto            lines = SettingsFile::Lines(kept.text);
+			Anima::Settings only;
+			const bool      known = !kept.Unreadable() && Anima::ReadSettings(lines, only) > 0 && Anima::NamesKey(kept.text, "Shadows");
+			if (known) {
+				read.shadows = only.shadows;
+			} else if (kept.Unreadable() && !named) {
 				gShadowsUnread = true;
 				SKSE::log::warn("settings: {} was not read whole ({}) - shadows on, and it is left as it is this session", kShadowsPath, kept.why);
-			} else if (kept.state != SettingsFile::State::kAbsent) {
-				auto            lines = SettingsFile::Lines(kept.text);
-				Anima::Settings only;
-				if (Anima::ReadSettings(lines, only) > 0 && Anima::NamesKey(kept.text, "Shadows")) {
-					read.shadows = only.shadows;
-					SKSE::log::info("settings: {} has no Shadows line (saved by an older version) - shadows {} from {}", kPath, read.shadows ? "on" : "off", kShadowsPath);
-				}
 			}
+			if (known && !named) {
+				SKSE::log::info("settings: {} has no Shadows line (saved by an older version) - shadows {} from {}", kPath, read.shadows ? "on" : "off", kShadowsPath);
+			}
+			behind = named && !known;
 		}
+		const bool before = read.shadows;
+		const auto keys = Anima::ReadSettings(in, read);
+		behind = behind || (named && read.shadows != before);
 		{
 			std::scoped_lock l{ gLock };
 			gS = read;
@@ -84,6 +106,8 @@ namespace Plugin
 			gSettingsWhyLogged = true;
 			SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", kPath, file.why,
 				file.Damaged() ? "its values are used" : "the defaults are used");
+		} else if (behind) {
+			static_cast<void>(KeepShadows(read.shadows));  // a version before this one saved the line alone, or the last write failed
 		}
 		const auto  s = SettingsNow();
 		std::string kinds;
@@ -220,7 +244,7 @@ namespace Plugin
 	bool AdvancedDamaged() noexcept { return gAdvancedDamaged.load(std::memory_order_acquire); }
 
 	// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
-	bool SaveSettings()
+	Saved SaveSettings()
 	{
 		static std::mutex writing;
 		std::scoped_lock  w{ writing };  // before the look: the save ahead of this one may have just found the file unread
@@ -229,7 +253,7 @@ namespace Plugin
 			if (!told.exchange(true)) {
 				SKSE::log::warn("settings: not saved this session - {} was not read whole", kPath);
 			}
-			return false;
+			return {};
 		}
 		std::ostringstream out;
 		bool               shadows = true;  // the Shadows choice of the same moment, for the file kept apart below
@@ -247,15 +271,7 @@ namespace Plugin
 		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
 		}
-		if (cause == 0 && !gShadowsUnread) {
-			std::ostringstream kept;
-			kept << "; Illuminated - Creature Lighting NG - the Shadows choice, kept apart from Settings.ini (an older version saves that file without it)." << '\n'
-				 << "Shadows=" << (shadows ? 1 : 0) << '\n';
-			if (const int keptCause = SettingsFile::Save(kShadowsPath, kept, gShadowsFresh); keptCause != 0) {
-				SKSE::log::warn("settings: {} could not be written ({})", kShadowsPath, SettingsFile::Cause(keptCause));
-			}
-		}
-		return cause == 0;
+		return { .settings = cause == 0, .shadows = cause == 0 && KeepShadows(shadows) };
 	}
 
 	Anima::Settings SettingsNow()

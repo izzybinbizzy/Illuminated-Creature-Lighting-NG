@@ -944,10 +944,6 @@ namespace Anima
 	// so the choice is kept in a file of its own too and read from there when the main file lacks it
 	[[nodiscard]] inline bool NamesKey(std::string_view a_text, std::string_view a_key)
 	{
-		// the raw file text may start with a UTF-8 mark, which the lines ReadSettings reads pass over too
-		if (a_text.starts_with("\xEF\xBB\xBF")) {
-			a_text.remove_prefix(3);
-		}
 		while (!a_text.empty()) {
 			const auto end = a_text.find('\n');
 			const auto line = a_text.substr(0, end);

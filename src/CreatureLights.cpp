@@ -1400,13 +1400,13 @@ namespace Plugin
 				if (!light || repeat || held(light) || std::ranges::find(takenOff, light) != takenOff.end()) {
 					continue;
 				}
-				// one already queued for removal is never queued a second time
+				// one already on its way out is left alone, unless the add queue still holds it: it would come back
 				bool found = false;
 				{
 					auto&                     data = scene->GetRuntimeData();
 					const RE::BSSpinLockGuard guard(data.lightQueueLock);
 					const auto                in = [&](const auto& a_list) { return std::ranges::any_of(a_list, [&](const auto& a_one) { return static_cast<const RE::BSLight*>(a_one.get()) == light; }); };
-					found = !in(data.lightQueueRemove) && (in(data.activeLights) || in(data.activeShadowLights) || in(data.lightQueueAdd));
+					found = in(data.lightQueueAdd) || (!in(data.lightQueueRemove) && (in(data.activeLights) || in(data.activeShadowLights)));
 				}
 				if (found && !inTheWorld(light->light.get())) {
 					LightKit::TakeOff(scene, a_left.lights[n]);

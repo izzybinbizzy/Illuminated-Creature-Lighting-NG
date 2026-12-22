@@ -32,7 +32,8 @@ namespace Plugin
 		std::vector<std::string> gAdvancedWhy;                 // the Advanced Settings' warnings, kept before their values are taken
 		std::atomic_bool         gSettingsWhyLogged{ false };  // Settings.ini's cause reached the log on the normal path
 		std::atomic_size_t       gAdvancedWhyLogged{ 0 };      // how many of gAdvancedWhy reached the log on the normal path
-		std::atomic_bool         gShadowsFresh{ false };       // the kept Shadows file may always be written over (it is ours alone)
+		std::atomic_bool         gShadowsFresh{ false };       // the kept Shadows file may always be written over (it is ours alone) ...
+		std::atomic_bool         gShadowsUnread{ false };      // ... but not one that was asked for and could not be read: its choice was never taken
 
 		// clamped in the menu's steps of 5, whoever set it - the menu or the file; under gLock
 		void Clamp(Anima::Settings& a_s)
@@ -59,7 +60,10 @@ namespace Plugin
 		// a Settings.ini an older version saved has no Shadows line: the choice kept apart is taken instead
 		if (file.state != SettingsFile::State::kAbsent && !file.Unreadable() && !Anima::NamesKey(file.text, "Shadows")) {
 			const auto kept = SettingsFile::Whole(kShadowsPath);
-			if (kept.state != SettingsFile::State::kAbsent && !kept.Unreadable()) {
+			if (kept.Unreadable()) {
+				gShadowsUnread = true;
+				SKSE::log::warn("settings: {} was not read whole ({}) - shadows on, and it is left as it is this session", kShadowsPath, kept.why);
+			} else if (kept.state != SettingsFile::State::kAbsent) {
 				auto            lines = SettingsFile::Lines(kept.text);
 				Anima::Settings only;
 				if (Anima::ReadSettings(lines, only) > 0 && Anima::NamesKey(kept.text, "Shadows")) {
@@ -243,7 +247,7 @@ namespace Plugin
 		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
 		}
-		if (cause == 0) {
+		if (cause == 0 && !gShadowsUnread) {
 			std::ostringstream kept;
 			kept << "; Illuminated - Creature Lighting NG - the Shadows choice, kept apart from Settings.ini (an older version saves that file without it)." << '\n'
 				 << "Shadows=" << (shadows ? 1 : 0) << '\n';

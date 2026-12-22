@@ -44,7 +44,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 286 + 9 + 12 + EnbShaderLightsChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
+	constexpr int kFloor = 291 + 9 + 12 + EnbShaderLightsChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
 	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	[[nodiscard]] bool Near(float a, float b, float a_eps = 0.001f) { return std::fabs(a - b) <= a_eps; }
@@ -958,7 +958,8 @@ namespace
 			  !TranslationText::Usable("Brightness", "100 % Helligkeit") && !TranslationText::Usable("Brightness", "100%ige Helligkeit") &&
 			  !TranslationText::Usable("Lit %d", "%s beleuchtet"));
 		// a menu name stays one level whatever slashes and backslashes its translation brings
-		CHECK(TranslationText::MenuName("Configs", "A/B") == "A\\/B" && TranslationText::MenuName("Configs", "A\\/B") == "A\\\\\\/B");
+		CHECK(TranslationText::MenuName("Configs", "A/B") == "A\\/B" && TranslationText::MenuName("Configs", "A\\B") == "A\\B" && TranslationText::MenuName("Configs", "A\\/B") == "A\\\\/B");
+		CHECK(TranslationText::MenuName("Items/Spells", "A/B") == "A/B" && TranslationText::MenuName("Items/Spells", "A\\\\/B") == "Items/Spells" && TranslationText::MenuName("Items/Spells", "/B") == "Items/Spells" && TranslationText::MenuName("Items/Spells", "A/") == "Items/Spells");
 		CHECK(TranslationText::Usable("100%.\r\nMore", "%100.\r\nDaha") && TranslationText::Usable("100%-\r\nMore", "100%-\nDaha"));
 		// a conversion after an unmatched brace is still read: a swapped one is refused both ways, a kept one taken
 		CHECK(!TranslationText::Usable("Count {%d", "Count {%s", TranslationText::Shown::kPrintf) &&

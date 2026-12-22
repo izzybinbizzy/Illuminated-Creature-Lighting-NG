@@ -140,7 +140,7 @@ namespace Plugin
 					if (root) {
 						RE::BSVisit::TraverseScenegraphLights(root, [off](RE::NiPointLight* a_light) {
 							if (StreamRows::IsRowLight(a_light) && a_light->GetAppCulled() != off) {
-								a_light->SetAppCulled(off);
+								off ? a_light->SetAppCulled(true) : LightKit::ShowAgain(a_light);
 								if (off) {
 									++gSwitchCulls[4];
 								}
@@ -486,6 +486,10 @@ namespace Plugin
 			out->SetModel(a_base->GetModel());
 			// read after ReadLighting: the lighting does not change within a game
 			const auto& rgb = InverseSquare() && a_row.rgbIsl ? *a_row.rgbIsl : a_row.rgb;
+			if (InverseSquare()) {
+				// its color is used as it is, as the lights of a row beside it use theirs
+				out->data.flags = static_cast<RE::TES_LIGHT_FLAGS>(out->data.flags.underlying() | LightKit::kRecordLinear);
+			}
 			out->data.color = RE::Color(static_cast<std::uint8_t>(rgb[0]), static_cast<std::uint8_t>(rgb[1]), static_cast<std::uint8_t>(rgb[2]), 0);
 			return out;
 		}

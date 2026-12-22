@@ -237,8 +237,12 @@ namespace Plugin
 			if (!change) {
 				return DevBenchGlue::Refusal("unknown setting '" + key + "'");
 			}
+			const bool number = key == "brightness" || key == "reach" || key.starts_with("brightness:");
+			if (!number && *value != 0.0 && *value != 1.0) {
+				return DevBenchGlue::Refusal("'" + key + "' is a switch: its value is 0 or 1", json::array({ 0, 1 }));
+			}
 			UpdateSettings(change);
-			const bool saved = SaveSettings();
+			const auto saved = SaveSettings();
 			auto       now = DevBenchGlue::OnMainThread([]() {
 				ApplyNow();
 				return SettingsJson(SettingsNow());
@@ -247,15 +251,16 @@ namespace Plugin
 				// nothing was queued, or the change failed on the main thread: the refusal says which; the live table holds the change
 				auto j = *now;
 				j["setting"] = key;
-				j["saved"] = saved;
+				j["saved"] = saved.settings;
+				j["shadowsKept"] = saved.shadows;
 				return j;
 			}
 			if (!now) {
 				// the live table holds the change already and the task is queued: only this answer did not wait for it
-				return json{ { "ok", true }, { "setting", key }, { "saved", saved }, { "applied", "when the game runs its queued task" },
+				return json{ { "ok", true }, { "setting", key }, { "saved", saved.settings }, { "shadowsKept", saved.shadows }, { "applied", "when the game runs its queued task" },
 					{ "settings", SettingsJson(SettingsNow()) } };
 			}
-			return json{ { "ok", true }, { "setting", key }, { "saved", saved }, { "settings", *now } };
+			return json{ { "ok", true }, { "setting", key }, { "saved", saved.settings }, { "shadowsKept", saved.shadows }, { "settings", *now } };
 		}
 
 		void Control(void*, const char* a_args, void* a_sink, DevBenchAPI::WriteFn a_write) noexcept

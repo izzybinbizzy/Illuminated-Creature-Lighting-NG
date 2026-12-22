@@ -10,6 +10,7 @@
 #include "AdvancedSettings.h"
 #include "LightMath.h"
 #include "Pulse.h"
+#include "SettingsFile.h"
 
 #include <algorithm>
 #include <array>
@@ -938,6 +939,50 @@ namespace Anima
 			}
 		}
 		return read;
+	}
+
+	// whether a Settings.ini text sets a_key itself: an older version's writer leaves out the keys it does not know (Shadows came in 1.5),
+	// so the choice is kept in a file of its own too and read from there when the main file lacks it
+	[[nodiscard]] inline bool NamesKey(std::string_view a_text, std::string_view a_key)
+	{
+		while (!a_text.empty()) {
+			const auto end = a_text.find('\n');
+			const auto line = a_text.substr(0, end);
+			a_text = end == std::string_view::npos ? std::string_view{} : a_text.substr(end + 1);
+			const auto text = Trim(line.substr(0, line.find_first_of("#;")));
+			const auto eq = text.find('=');
+			if (eq != std::string_view::npos && SameText(Trim(text.substr(0, eq)), a_key)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// the Shadows choice kept in a file of its own, as it was read
+	struct KeptShadows
+	{
+		std::optional<bool> choice;           // what it says; none when there is no file, it says nothing, or it was not read whole
+		bool                unread{ false };  // there and not read whole: never written over this session, whatever Settings.ini says
+		std::string_view    why;              // unread: what is wrong (a fixed text)
+	};
+
+	// lets nothing out: a failure with this file is its own and never costs the values of Settings.ini
+	[[nodiscard]] inline KeptShadows ReadKeptShadows(const char* a_path) noexcept
+	{
+		try {
+			const auto  file = SettingsFile::Whole(a_path);
+			KeptShadows out{ .choice = std::nullopt, .unread = file.Unreadable(), .why = file.why };
+			if (!out.unread) {
+				auto     lines = SettingsFile::Lines(file.text);
+				Settings only;
+				if (ReadSettings(lines, only) > 0 && NamesKey(file.text, "Shadows")) {
+					out.choice = only.shadows;
+				}
+			}
+			return out;
+		} catch (...) {
+			return { .choice = std::nullopt, .unread = true, .why = "there was not enough memory to read it" };
+		}
 	}
 
 	inline void WriteSettings(const Settings& a_s, std::ostream& a_out)

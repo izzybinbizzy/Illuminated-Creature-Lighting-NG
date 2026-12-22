@@ -117,11 +117,9 @@ namespace Plugin
 				if (const auto* proj = form ? form->As<RE::BGSProjectile>() : nullptr; proj && !RowDrawn(proj)) {
 					SKSE::log::info("stream rows: {} names {} - neither a beam, a flame nor a cone in this load order, so it is lit on its record", row.name, key);
 				} else if (proj) {
-					rows.insert_or_assign(proj->GetFormID(), recipe);
-					if (natural) {
+					// the first row that names it wins, as for its own light (SpellLights.cpp Add)
+					if (rows.try_emplace(proj->GetFormID(), recipe).second && natural) {
 						gNaturalBases.insert(proj->GetFormID());
-					} else {
-						gNaturalBases.erase(proj->GetFormID());
 					}
 				} else {
 					SKSE::log::info("stream rows: {} names {} - not a projectile of this load order{}", row.name, key, Po3Tweaks::MissingHint(key));

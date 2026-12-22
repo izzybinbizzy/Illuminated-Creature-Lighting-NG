@@ -940,6 +940,27 @@ namespace Anima
 		return read;
 	}
 
+	// whether a Settings.ini text sets a_key itself: an older version's writer leaves out the keys it does not know (Shadows came in 1.5),
+	// so the choice is kept in a file of its own too and read from there when the main file lacks it
+	[[nodiscard]] inline bool NamesKey(std::string_view a_text, std::string_view a_key)
+	{
+		// the raw file text may start with a UTF-8 mark, which the lines ReadSettings reads pass over too
+		if (a_text.starts_with("\xEF\xBB\xBF")) {
+			a_text.remove_prefix(3);
+		}
+		while (!a_text.empty()) {
+			const auto end = a_text.find('\n');
+			const auto line = a_text.substr(0, end);
+			a_text = end == std::string_view::npos ? std::string_view{} : a_text.substr(end + 1);
+			const auto text = Trim(line.substr(0, line.find_first_of("#;")));
+			const auto eq = text.find('=');
+			if (eq != std::string_view::npos && SameText(Trim(text.substr(0, eq)), a_key)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	inline void WriteSettings(const Settings& a_s, std::ostream& a_out)
 	{
 		a_out << "; Illuminated - Creature Lighting NG - written by its SKSE Menu Framework page. Change the settings there.\n[Settings]\n";

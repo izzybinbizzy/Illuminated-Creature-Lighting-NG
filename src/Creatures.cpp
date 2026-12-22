@@ -782,7 +782,11 @@ namespace Plugin
 			const auto now = Anima::CullWord(was, a_out);
 			word = std::bit_cast<float>(now);
 			// always, as Light Placer's own cull does: when it re-dresses a light it rewrites the word and leaves this flag as it was
-			a_light->SetAppCulled((now & Anima::kCullMask) != 0);
+			if ((now & Anima::kCullMask) != 0) {
+				a_light->SetAppCulled(true);
+			} else {
+				LightKit::ShowAgain(a_light);
+			}
 		}
 
 		// this creature wears an ability that carries a light: it is marked, and our rows of it go into the menu's list once per effect and race
@@ -1133,7 +1137,7 @@ namespace Plugin
 					}
 				} else if (held != gHidAbility.end()) {
 					gHidAbility.erase(held);
-					light->SetAppCulled(false);
+					LightKit::ShowAgain(light.get());
 				}
 			}
 		}
@@ -1179,9 +1183,7 @@ namespace Plugin
 		// the old world still stands at a load: the ability lights we hid are shown first, so a save that fails to load (the old
 		// world stays) leaves none of them dark; held, so each is still a live light here
 		for (const auto& light : gHidAbility) {
-			if (light) {
-				light->SetAppCulled(false);
-			}
+			LightKit::ShowAgain(light.get());
 		}
 		gHidAbility.clear();
 	}

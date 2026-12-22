@@ -1233,11 +1233,12 @@ namespace Plugin
 			RE::NiPointer<RE::NiAVObject> node;
 		};
 
-		// a creature whose body went with casting lights up: it and those lights' addresses, which are compared and never read
+		// a creature whose body went with casting lights up: it (null when it went in its own teardown) and those lights, held until the
+		// main thread has looked, so none is freed and its address taken by another light meanwhile
 		struct CastLeft
 		{
-			RE::NiPointer<RE::Character>  actor;
-			std::array<std::uintptr_t, 4> lights{};
+			RE::NiPointer<RE::Character>              actor;
+			std::array<RE::NiPointer<RE::BSLight>, 4> lights{};
 		};
 
 		// what the game's events noted for the main thread: a sink only writes a form id here (it may run on a job thread)
@@ -1368,19 +1369,23 @@ namespace Plugin
 		void PutOutCastLights(const CastLeft& a_left)
 		{
 			auto* scene = LightKit::Scene();
-			if (!a_left.actor || !scene) {
+			if (!scene) {
 				return;
 			}
-			auto& casters = a_left.actor->GetActorRuntimeData().magicCasters;
-			for (auto* caster : casters) {
+			const std::span<RE::ActorMagicCaster* const> casters = a_left.actor ? std::span<RE::ActorMagicCaster* const>(a_left.actor->GetActorRuntimeData().magicCasters) : std::span<RE::ActorMagicCaster* const>{};
+			std::array<const RE::BSLight*, 4>            takenOff{};
+			for (std::size_t i = 0; auto* caster : casters) {
 				if (caster && caster->light && !a_left.actor->Is3DLoaded()) {
 					LightKit::TakeOff(scene, caster->light);
+					if (i < takenOff.size()) {
+						takenOff[i++] = caster->light.get();
+					}
 					caster->light.reset();
 					++gCastLightsOut;
 				}
 			}
-			const auto held = [&](std::uintptr_t a_light) {
-				return std::ranges::any_of(casters, [&](const auto* a_caster) { return a_caster && reinterpret_cast<std::uintptr_t>(a_caster->light.get()) == a_light; });
+			const auto held = [&](const RE::BSLight* a_light) {
+				return std::ranges::any_of(casters, [&](const auto* a_caster) { return a_caster && a_caster->light.get() == a_light; });
 			};
 			const auto inTheWorld = [&](const RE::NiAVObject* a_light) {
 				const RE::NiAVObject* at = a_light;
@@ -1389,27 +1394,22 @@ namespace Plugin
 				}
 				return at != nullptr;
 			};
-			for (const auto light : a_left.lights) {
-				if (!light || held(light)) {
+			for (std::size_t n = 0; n < a_left.lights.size(); ++n) {
+				const auto* light = a_left.lights[n].get();
+				const bool  repeat = std::ranges::any_of(std::span(a_left.lights).first(n), [&](const auto& a_one) { return a_one.get() == light; });
+				if (!light || repeat || held(light) || std::ranges::find(takenOff, light) != takenOff.end()) {
 					continue;
 				}
-				RE::NiPointer<RE::BSLight> left;
+				// one already queued for removal is never queued a second time
+				bool found = false;
 				{
 					auto&                     data = scene->GetRuntimeData();
 					const RE::BSSpinLockGuard guard(data.lightQueueLock);
-					const auto                look = [&](const auto& a_list) {
-						for (const auto& one : a_list) {
-							if (reinterpret_cast<std::uintptr_t>(static_cast<const RE::BSLight*>(one.get())) == light) {
-								left.reset(one.get());
-							}
-						}
-					};
-					look(data.activeLights);
-					look(data.activeShadowLights);
-					look(data.lightQueueAdd);
+					const auto                in = [&](const auto& a_list) { return std::ranges::any_of(a_list, [&](const auto& a_one) { return static_cast<const RE::BSLight*>(a_one.get()) == light; }); };
+					found = !in(data.lightQueueRemove) && (in(data.activeLights) || in(data.activeShadowLights) || in(data.lightQueueAdd));
 				}
-				if (left && !inTheWorld(left->light.get())) {
-					LightKit::TakeOff(scene, left);
+				if (found && !inTheWorld(light->light.get())) {
+					LightKit::TakeOff(scene, a_left.lights[n]);
 					++gCastLightsOut;
 				}
 			}
@@ -1585,7 +1585,8 @@ namespace Plugin
 			}));
 		}
 
-		// BSShadowLight::UpdateCamera on the omni shadow light (slot 0x10): asked of the caster each frame it may be drawn. Idle: one read.
+		// BSShadowLight::UpdateCamera on the omni shadow light (slot 0x10): a creature's shadow light is filed under its rooms again as it
+		// walks (LightKit::Rooms), and the caster is asked each frame it may be drawn. Idle: two reads.
 		// Out of view or past the game's shadow distance it is not drawn, so the plain light shows. Its front axis is turned straight
 		// down first: the game draws an omni shadow as two halves, split on the plane square to that axis (Signatures 231, 232), so the split
 		// lies level with the light and never runs over the ground
@@ -1593,6 +1594,7 @@ namespace Plugin
 		{
 			static bool thunk(RE::BSShadowParabolicLight* a_this, const RE::NiCamera* a_camera)
 			{
+				LightKit::Rooms::Look(a_this);
 				if (gCasterLight.load(std::memory_order_relaxed) != static_cast<const RE::BSLight*>(a_this)) {
 					return func(a_this, a_camera);
 				}
@@ -1712,18 +1714,22 @@ namespace Plugin
 			return std::ranges::any_of(a_actor->GetActorRuntimeData().magicCasters, [](const auto* a_caster) { return a_caster && a_caster->light; });
 		}
 
-		// a creature of ours whose 3D goes while a caster still holds its casting light: noted and held, its lights read and put out on the main
-		// thread. No light is taken hold of here, only its address noted: this runs on any thread, and the main thread may be letting go of it
+		// a creature of ours whose 3D goes while a caster still holds its casting light: noted and held with its lights, put out on the main
+		// thread. The Character's destructor reaches this slot at a count of zero (1.6.1170: 40288 > 37175 > 37176 +0x2ED > 12358 +0x68), so
+		// the actor is taken only while it is alive: a pointer taken then would delete it a second time
 		void NoteCastLights(RE::Character* a_actor)
 		{
 			// an old world's casting light, while a save loads, goes with that world: no note holds it past the load
 			if (gSaveLoading.load(std::memory_order_acquire)) {
 				return;
 			}
-			CastLeft left{ RE::NiPointer<RE::Character>(a_actor), {} };
+			CastLeft left{};
+			if (a_actor->QRefCount() != 0) {
+				left.actor.reset(a_actor);
+			}
 			for (std::size_t i = 0; const auto* caster : a_actor->GetActorRuntimeData().magicCasters) {
 				if (caster && i < left.lights.size()) {
-					left.lights[i++] = reinterpret_cast<std::uintptr_t>(caster->light.get());
+					left.lights[i++] = caster->light;
 				}
 			}
 			Note([&]() {
@@ -2182,17 +2188,13 @@ namespace Plugin
 				SKSE::log::info("bodies: noted at Load3D (the store call is read on 1.5.97, 1.6.1170 and 1.7.104 only)");
 				return;
 			}
-			auto&        trampoline = SKSE::GetTrampoline();
-			const auto   event = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19304, 19731) }.address();
-			const auto   site = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19303, 19730) }.address() + 0x106;
-			std::int32_t rel = 0;
-			const bool   call = LightKit::IsCallAt(site);
-			if (call) {
-				std::memcpy(&rel, reinterpret_cast<const void*>(site + 1), sizeof(rel));
-			}
-			if (!call || site + 5 + static_cast<std::intptr_t>(rel) != event || trampoline.free_size() < kStoreSiteBytes) {
+			auto&      trampoline = SKSE::GetTrampoline();
+			const auto event = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19304, 19731) }.address();
+			const auto site = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(19303, 19730) }.address() + 0x106;
+			// Dynamic Wards hooks the same call: whichever comes second chains to the first
+			if (!LightKit::IsCallTo(site, event) || trampoline.free_size() < kStoreSiteBytes) {
 				SKSE::log::warn(
-					"bodies: Store3D's call into its loaded event was not found as read (another shape, or another plugin changed it) or the "
+					"bodies: Store3D's call into its loaded event was not found as read (this game's code has another shape) or the "
 					"trampoline is full; a queued load is noted at Load3D");
 				return;
 			}
@@ -2250,16 +2252,11 @@ namespace Plugin
 			bool                          found = trampoline.free_size() >= kPartSiteBytes;
 			for (std::size_t i = 0; i < at.size(); ++i) {
 				at[i] = REL::Relocation<std::uintptr_t>{ REL::ID(plan->sites[i].first) }.address() + plan->sites[i].second;
-				std::int32_t rel = 0;
-				const bool   call = LightKit::IsCallAt(at[i]);
-				if (call) {
-					std::memcpy(&rel, reinterpret_cast<const void*>(at[i] + 1), sizeof(rel));
-				}
-				found = found && call && at[i] + 5 + static_cast<std::intptr_t>(rel) == function;
+				found = found && LightKit::IsCallTo(at[i], function);
 			}
 			if (!found) {
 				SKSE::log::warn(
-					"their lights: a part call was not found as read (another plugin changed it) or the trampoline is full; a creature that "
+					"their lights: a part call was not found as read (this game's code has another shape) or the trampoline is full; a creature that "
 					"comes is looked at for a few frames");
 				return;
 			}

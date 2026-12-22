@@ -44,7 +44,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 285 + 9 + 12 + EnbShaderLightsChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
+	constexpr int kFloor = 286 + 9 + 12 + EnbShaderLightsChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
 	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	[[nodiscard]] bool Near(float a, float b, float a_eps = 0.001f) { return std::fabs(a - b) <= a_eps; }
@@ -321,6 +321,13 @@ namespace
 		CHECK(o.brightness == Anima::kBrightnessMax);
 		CHECK(o.reach == 100);
 		CHECK(!o.on);
+
+		// a file an older version saved has no Shadows line, so the choice kept apart is read; a comment naming it does not count
+		CHECK(Anima::NamesKey(out.str(), "Shadows"));
+		CHECK(!Anima::NamesKey("[Settings]\nLights=1\n; Shadows=0\nFlicker=1\n", "Shadows"));
+		CHECK(Anima::NamesKey("  shadows = 0\r\n", "Shadows"));
+		CHECK(!Anima::NamesKey("", "Shadows"));
+		CHECK(Anima::NamesKey("\xEF\xBB\xBFShadows=0\n", "Shadows"));
 
 		// a creature's own switch: every creature is on until switched off; off ones go through the file one line each, and back on
 		// leaves no line (an older file with no such line reads with every creature on)
@@ -950,6 +957,8 @@ namespace
 		CHECK(TranslationText::Usable("Brightness", "100 % Helligkeit", TranslationText::Shown::kText) &&
 			  !TranslationText::Usable("Brightness", "100 % Helligkeit") && !TranslationText::Usable("Brightness", "100%ige Helligkeit") &&
 			  !TranslationText::Usable("Lit %d", "%s beleuchtet"));
+		// a menu name stays one level whatever slashes and backslashes its translation brings
+		CHECK(TranslationText::MenuName("Configs", "A/B") == "A\\/B" && TranslationText::MenuName("Configs", "A\\/B") == "A\\\\\\/B");
 		CHECK(TranslationText::Usable("100%.\r\nMore", "%100.\r\nDaha") && TranslationText::Usable("100%-\r\nMore", "100%-\nDaha"));
 		// a conversion after an unmatched brace is still read: a swapped one is refused both ways, a kept one taken
 		CHECK(!TranslationText::Usable("Count {%d", "Count {%s", TranslationText::Shown::kPrintf) &&

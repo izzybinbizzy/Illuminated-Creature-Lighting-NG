@@ -13,6 +13,9 @@ namespace Plugin
 	namespace
 	{
 		constexpr const char* kPath = "Data/SKSE/Plugins/IlluminatedCreatureLightingNG/Settings.ini";
+		// the Shadows choice kept apart too: 1.4 and older save Settings.ini with only the keys they know, so a player who went back to one and
+		// saved its menu would come back with shadows on again; this file is read only when Settings.ini holds no Shadows line
+		constexpr const char* kShadowsPath = "Data/SKSE/Plugins/IlluminatedCreatureLightingNG/Shadows Kept.ini";
 
 		std::mutex               gLock;
 		Anima::Settings          gS;                           // under gLock
@@ -29,6 +32,7 @@ namespace Plugin
 		std::vector<std::string> gAdvancedWhy;                 // the Advanced Settings' warnings, kept before their values are taken
 		std::atomic_bool         gSettingsWhyLogged{ false };  // Settings.ini's cause reached the log on the normal path
 		std::atomic_size_t       gAdvancedWhyLogged{ 0 };      // how many of gAdvancedWhy reached the log on the normal path
+		std::atomic_bool         gShadowsFresh{ false };       // the kept Shadows file may always be written over (it is ours alone)
 
 		// clamped in the menu's steps of 5, whoever set it - the menu or the file; under gLock
 		void Clamp(Anima::Settings& a_s)
@@ -52,6 +56,18 @@ namespace Plugin
 		auto            in = SettingsFile::Lines(file.text);
 		Anima::Settings read;
 		const auto      keys = Anima::ReadSettings(in, read);
+		// a Settings.ini an older version saved has no Shadows line: the choice kept apart is taken instead
+		if (file.state != SettingsFile::State::kAbsent && !file.Unreadable() && !Anima::NamesKey(file.text, "Shadows")) {
+			const auto kept = SettingsFile::Whole(kShadowsPath);
+			if (kept.state != SettingsFile::State::kAbsent && !kept.Unreadable()) {
+				auto            lines = SettingsFile::Lines(kept.text);
+				Anima::Settings only;
+				if (Anima::ReadSettings(lines, only) > 0 && Anima::NamesKey(kept.text, "Shadows")) {
+					read.shadows = only.shadows;
+					SKSE::log::info("settings: {} has no Shadows line (saved by an older version) - shadows {} from {}", kPath, read.shadows ? "on" : "off", kShadowsPath);
+				}
+			}
+		}
 		{
 			std::scoped_lock l{ gLock };
 			gS = read;
@@ -212,9 +228,11 @@ namespace Plugin
 			return false;
 		}
 		std::ostringstream out;
+		bool               shadows = true;  // the Shadows choice of the same moment, for the file kept apart below
 		{
 			std::scoped_lock l{ gLock };
 			Anima::WriteSettings(gS, out);
+			shadows = gS.shadows;
 		}
 		std::error_code ec;
 		std::filesystem::create_directories(std::filesystem::path(kPath).parent_path(), ec);
@@ -224,6 +242,14 @@ namespace Plugin
 			SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", kPath);
 		} else if (cause != 0) {
 			SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
+		}
+		if (cause == 0) {
+			std::ostringstream kept;
+			kept << "; Illuminated - Creature Lighting NG - the Shadows choice, kept apart from Settings.ini (an older version saves that file without it)." << '\n'
+				 << "Shadows=" << (shadows ? 1 : 0) << '\n';
+			if (const int keptCause = SettingsFile::Save(kShadowsPath, kept, gShadowsFresh); keptCause != 0) {
+				SKSE::log::warn("settings: {} could not be written ({})", kShadowsPath, SettingsFile::Cause(keptCause));
+			}
 		}
 		return cause == 0;
 	}

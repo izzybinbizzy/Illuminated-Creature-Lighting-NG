@@ -140,6 +140,9 @@ namespace Plugin
 			std::erase_if(gObjects, [&](auto& a_pair) {
 				auto& [id, object] = a_pair;
 				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+				if (ref && ref->Get3D()) {
+					object.root.reset();  // stored since: a body is carried only until then
+				}
 				if (!ref || ref->IsDisabled() || ref->IsDeleted() || (!ref->Get3D() && !object.root)) {
 					TakeOff(object, scene);
 					return true;

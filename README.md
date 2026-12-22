@@ -6,12 +6,13 @@ The plugin of Illuminated - Creature Lighting NG, an all-in-one lighting mod for
 
 ## What it does
 
-- Creatures glow in their own light: atronachs, wisps, spriggans, ice wraiths, ash spawn, chaurus, familiars, the eyes of the undead,
+- Creatures glow in their own light: atronachs, wisps, spriggans, ash spawn, chaurus, familiars, the eyes of the undead,
   dwarven machines and the creatures of the mods its creatures files name. Each light rides the creature's own bones.
 - The spells creatures use and their explosions are lit through the game's own light records; the creature beams and breaths as rows
   of light along them (the shared StreamRows module); an impact's splash and a hit or enchantment art by a light of ours on it.
-- A switch per creature in the menu turns that creature's own lights (body, eyes, machines) off and on. Beside it, the creature's own
-  Brightness (a share of the main Brightness) and Always lit (lit even under Dark until noticed and while it sleeps).
+- A switch per creature in the menu turns that creature's lights and the lights of the spells it casts off and on (not its spells' on VR
+  or on Skyrim versions other than 1.5.97, 1.6.1170 and 1.7.104). Beside it, the creature's own Brightness (a share of the main
+  Brightness) and Always lit (lit even under Dark until noticed and while it sleeps).
 - Finds the lighting by itself (Community Shaders with or without Light Placer, ENB, Vanilla) and makes each light for it.
 - Where another creature lighting mod lights a creature, ours replaces its light there by default: a Light Placer light is hidden
   with Light Placer's own script bit and culled flag, a lit ability's light is culled, never removed or rewritten otherwise. A switch per mod gives
@@ -21,8 +22,9 @@ The plugin of Illuminated - Creature Lighting NG, an all-in-one lighting mod for
 
 ## Requires
 
-SKSE and Address Library for SKSE Plugins; SKSE Menu Framework for the menu. Skyrim VR: SKSE VR and the VR version of Address Library,
-with the VR build (a build on the wrong game stays off and says so in a box). The lights' motion on VR needs VR Address Library 0.295.0
+SKSE, Address Library for SKSE Plugins and powerofthree's Tweaks; on Community Shaders also Light Placer 5.2.0 or newer; SKSE Menu
+Framework for the menu. Skyrim VR: SKSE VR and the VR version of Address Library, with the VR build (a build on the wrong game
+stays off and says so in a box). The lights' motion on VR needs VR Address Library 0.295.0
 or newer (the first with the game's dimmer); with an older one the lights hold steady. The VR build is compiled, never played by the author.
 
 ## Settings

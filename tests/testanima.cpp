@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -44,7 +45,7 @@ namespace
 #define CHECK(x) Check((x), #x, __LINE__)
 
 	// the fewest checks a whole run makes (raise it when checks are added; lower it only when checks are removed on purpose)
-	constexpr int kFloor = 291 + 9 + 12 + EnbShaderLightsChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
+	constexpr int kFloor = 291 + 9 + 12 + 6 + EnbShaderLightsChecks::kCount + RowParkChecks::kCount + AdvancedSettingsChecks::kCount +
 	                       AdvancedSettingsChecks::kTableCount + AdvancedSettingsChecks::kShippedCount + Po3TweaksChecks::kCount + SettingsFileChecks::kCount;
 
 	[[nodiscard]] bool Near(float a, float b, float a_eps = 0.001f) { return std::fabs(a - b) <= a_eps; }
@@ -334,6 +335,29 @@ namespace
 		Anima::Settings    m;
 		CHECK(Anima::ReadSettings(marked, m) == 0);
 		CHECK(!Anima::NamesKey(marks, "Shadows"));
+
+		// the choice kept apart: read off a whole file; one with a byte that is not text gives none and is never written over
+		{
+			const auto path = std::filesystem::temp_directory_path() / ("kept shadows check " + std::to_string(std::random_device{}()) + ".ini");
+			const auto name = path.string();
+			const auto kept = [&](std::string_view a_text) {
+				std::ofstream(path, std::ios::binary | std::ios::trunc) << a_text;
+				return Anima::ReadKeptShadows(name.c_str());
+			};
+			const auto none = Anima::ReadKeptShadows(name.c_str());
+			CHECK(!none.choice && !none.unread);
+			const auto off = kept("; kept apart\nShadows=0\n");
+			CHECK(off.choice == false && !off.unread);
+			CHECK(kept("Shadows=1\r\n").choice == true);
+			const auto damaged = kept("\xEF\xBB\xBF; kept \x94 apart\nShadows=0\n");
+			CHECK(!damaged.choice && damaged.unread && !damaged.why.empty());
+			const auto zeros = kept(std::string_view("Shadows=0\n\0\0", 12));
+			CHECK(!zeros.choice && zeros.unread && !zeros.why.empty());
+			const auto silent = kept("Lights=1\n; Shadows=0\n");
+			CHECK(!silent.choice && !silent.unread);
+			std::error_code ec;
+			std::filesystem::remove(path, ec);
+		}
 
 		// a creature's own switch: every creature is on until switched off; off ones go through the file one line each, and back on
 		// leaves no line (an older file with no such line reads with every creature on)

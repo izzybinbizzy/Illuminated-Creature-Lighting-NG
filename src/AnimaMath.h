@@ -10,6 +10,7 @@
 #include "AdvancedSettings.h"
 #include "LightMath.h"
 #include "Pulse.h"
+#include "SettingsFile.h"
 
 #include <algorithm>
 #include <array>
@@ -955,6 +956,33 @@ namespace Anima
 			}
 		}
 		return false;
+	}
+
+	// the Shadows choice kept in a file of its own, as it was read
+	struct KeptShadows
+	{
+		std::optional<bool> choice;           // what it says; none when there is no file, it says nothing, or it was not read whole
+		bool                unread{ false };  // there and not read whole: never written over this session, whatever Settings.ini says
+		std::string_view    why;              // unread: what is wrong (a fixed text)
+	};
+
+	// lets nothing out: a failure with this file is its own and never costs the values of Settings.ini
+	[[nodiscard]] inline KeptShadows ReadKeptShadows(const char* a_path) noexcept
+	{
+		try {
+			const auto  file = SettingsFile::Whole(a_path);
+			KeptShadows out{ .choice = std::nullopt, .unread = file.Unreadable(), .why = file.why };
+			if (!out.unread) {
+				auto     lines = SettingsFile::Lines(file.text);
+				Settings only;
+				if (ReadSettings(lines, only) > 0 && NamesKey(file.text, "Shadows")) {
+					out.choice = only.shadows;
+				}
+			}
+			return out;
+		} catch (...) {
+			return { .choice = std::nullopt, .unread = true, .why = "there was not enough memory to read it" };
+		}
 	}
 
 	inline void WriteSettings(const Settings& a_s, std::ostream& a_out)

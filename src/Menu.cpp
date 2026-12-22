@@ -125,7 +125,7 @@ namespace Plugin
 				MenuStyle::Warning(Translation::Fill(T("An Advanced Settings file of this mod could not be read: {}. Its values are not used this session, and the file is left as it was."), unread).c_str());
 			}
 			Header(Icon::kBulb, T("Illuminated - Creature Lighting NG"));
-			TextWrapped("%s", T("Creatures give off light: atronachs, wisps, spriggans, ice wraiths, ash spawn, chaurus, familiars and more, on "
+			TextWrapped("%s", T("Creatures give off light: atronachs, wisps, spriggans, ash spawn, chaurus, familiars and more, on "
 								"Community Shaders, ENB and Vanilla."));
 			MenuStyle::Note(Translation::Fill(T("Lighting found: {}. Creatures lit nearby: {}."), LightingName(LightingFound()),
 				std::to_string(LitCount()))
@@ -145,7 +145,7 @@ namespace Plugin
 			Header(Icon::kBulb, T("Lights"));
 			Field(T("Creature lights"), &Anima::Settings::on, T("Turns all of this mod's creature lights on or off; off gives other mods' lights back."));
 			constexpr std::array<std::array<const char*, 2>, Anima::kKinds> kKinds{ {
-				{ TR_MARK("Creature glow"), TR_MARK("Atronachs, wisps, spriggans, ice wraiths and other glowing creatures.") },
+				{ TR_MARK("Creature glow"), TR_MARK("Atronachs, wisps, spriggans and other glowing creatures.") },
 				{ TR_MARK("Spells creatures use"), TR_MARK("Breaths, casting glow, swarms and other attacks creatures throw.") },
 				{ TR_MARK("Explosions and deaths"), TR_MARK("Exploding spiders, their bombs, and the burst when a creature dies.") },
 				{ TR_MARK("Glowing eyes"), TR_MARK("A faint glow in the eyes of the undead and death hounds.") },
@@ -167,7 +167,7 @@ namespace Plugin
 					T("Lights draugr and skeletons even when a draugr replacer has removed their eye glow (off by default)."));
 			}
 			Field(T("Ice, wind, water and stone creatures"), &Anima::Settings::natural,
-				T("Frost atronachs, ice wraiths and other creatures that wouldn't give off light (off by default)."));
+				T("Lights frost atronachs, ice wraiths and other creatures that wouldn't give off light, and their frost and ice spells (off by default)."));
 			// each light of its own switch (Anima::kExtras, in that order): on by default, off here for a player who does not want it
 			constexpr std::array<std::array<const char*, 2>, Anima::kExtraCount> kExtraText{ {
 				{ TR_MARK("Dwarven Centurion steam"), TR_MARK("Lights the steam Dwarven Centurions breathe, and the steam spells that use it.") },

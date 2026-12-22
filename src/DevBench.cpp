@@ -237,6 +237,10 @@ namespace Plugin
 			if (!change) {
 				return DevBenchGlue::Refusal("unknown setting '" + key + "'");
 			}
+			const bool number = key == "brightness" || key == "reach" || key.starts_with("brightness:");
+			if (!number && *value != 0.0 && *value != 1.0) {
+				return DevBenchGlue::Refusal("'" + key + "' is a switch: its value is 0 or 1", json::array({ 0, 1 }));
+			}
 			UpdateSettings(change);
 			const auto saved = SaveSettings();
 			auto       now = DevBenchGlue::OnMainThread([]() {

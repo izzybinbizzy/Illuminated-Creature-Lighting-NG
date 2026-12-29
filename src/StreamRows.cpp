@@ -1012,7 +1012,7 @@ namespace StreamRows
 
 			static inline REL::Relocation<decltype(thunk)> original;
 
-			static void Install() { original = REL::Relocation<std::uintptr_t>(T::VTABLE[0]).write_vfunc(0x6A, thunk); }
+			static void Install() { LightKit::HookVFunc(REL::Relocation<std::uintptr_t>(T::VTABLE[0]), 0x6A, original, thunk); }
 		};
 
 		template <class T>
@@ -1045,7 +1045,7 @@ namespace StreamRows
 
 			static inline REL::Relocation<decltype(thunk)> original;
 
-			static void Install() { original = REL::Relocation<std::uintptr_t>(T::VTABLE[0]).write_vfunc(0x6B, thunk); }
+			static void Install() { LightKit::HookVFunc(REL::Relocation<std::uintptr_t>(T::VTABLE[0]), 0x6B, original, thunk); }
 		};
 	}
 

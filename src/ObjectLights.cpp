@@ -390,8 +390,8 @@ namespace Plugin
 		}
 		// slots below 0x82: the same on VR (the plugin framework section 2); Character's own table keeps the creature route's hooks
 		REL::Relocation<std::uintptr_t> vtbl{ RE::TESObjectREFR::VTABLE[0] };
-		Load3D::func = vtbl.write_vfunc(0x6A, Load3D::thunk);
-		Set3D::func = vtbl.write_vfunc(0x6C, Set3D::thunk);
+		LightKit::HookVFunc(vtbl, 0x6A, Load3D::func, Load3D::thunk);
+		LightKit::HookVFunc(vtbl, 0x6C, Set3D::func, Set3D::thunk);
 		gArmed = true;
 	}
 

@@ -7,6 +7,7 @@
 //
 //   Relaxed      a value one thread writes and another reads, with nothing else depending on it
 //   NewForm      a form made in memory by the game's own factory; IsCallAt, a call site's check before it is hooked
+//   HookVFunc    a vtable slot hooked, its original in place before the hook
 //   Isl          the two words Community Shaders' inverse-square lighting reads off a light
 //   CloneLight   a new light for the scene, and AddToScene to register it (ReLight's method, Truman's permission)
 //   TakeOff      a light of ours out of the scene again, the way that leaves no promoted shadow caster behind
@@ -224,6 +225,19 @@ namespace LightKit
 		std::uint8_t opcode = 0;
 		std::memcpy(&opcode, reinterpret_cast<const void*>(a_address), sizeof(opcode));
 		return opcode == 0xE8;
+	}
+
+	// A hook into a vtable slot, the original stored before the hook goes in. The slot is live for every object of the class that is
+	// already in the scene, so another thread can be inside the thunk by the next instruction, and a thunk whose original is still 0
+	// calls address 0. write_vfunc writes the slot and gives the original back, so `func = write_vfunc(...)` stores it one
+	// instruction too late (a crash while the game starts, out of the omni shadow light's hook, a loading screen drawing one on a job
+	// worker). Here the slot is read first and that store let out before the write, so no thunk runs without its original
+	template <class F>
+	void HookVFunc(REL::Relocation<std::uintptr_t> a_vtable, std::size_t a_idx, REL::Relocation<F>& a_original, F* a_thunk)
+	{
+		a_original = *reinterpret_cast<const std::uintptr_t*>(a_vtable.address() + sizeof(void*) * a_idx);
+		std::atomic_thread_fence(std::memory_order_release);
+		static_cast<void>(a_vtable.write_vfunc(a_idx, a_thunk));
 	}
 
 	// that call goes to a_function, or to another plugin's hook of it (code outside the game's own, which write_call chains to); a call

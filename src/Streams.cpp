@@ -153,7 +153,7 @@ namespace Plugin
 		StreamRows::Install(host);
 		StreamRows::Claim(std::move(rows));
 		// Actor::Update: 0xAD SE / AE, 0xAF VR (CommonLib's Actor.cpp; VR 0xAE is PutActorOnMountQuick)
-		PlayerUpdate::func = REL::Relocation<std::uintptr_t>(RE::VTABLE_PlayerCharacter[0]).write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), PlayerUpdate::thunk);
+		LightKit::HookVFunc(REL::Relocation<std::uintptr_t>(RE::VTABLE_PlayerCharacter[0]), REL::Relocate(0xAD, 0xAD, 0xAF), PlayerUpdate::func, PlayerUpdate::thunk);
 		gStreams = true;
 	}
 

@@ -355,7 +355,7 @@ namespace Plugin
 				}
 				return node;
 			}
-			static void                                    Install() { func = REL::Relocation<std::uintptr_t>(T::VTABLE[0]).write_vfunc(0x6A, thunk); }
+			static void                                    Install() { LightKit::HookVFunc(REL::Relocation<std::uintptr_t>(T::VTABLE[0]), 0x6A, func, thunk); }
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 

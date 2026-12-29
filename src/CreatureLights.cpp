@@ -2209,8 +2209,8 @@ namespace Plugin
 			}
 			ImpactCopied::func = trampoline.write_call<5>(site, ImpactCopied::thunk);
 			REL::Relocation<std::uintptr_t> particle{ RE::BSTempEffectParticle::VTABLE[0] };
-			ImpactDetach::func = particle.write_vfunc(0x27, ImpactDetach::thunk);
-			ImpactFree::func = particle.write_vfunc(0x00, ImpactFree::thunk);
+			LightKit::HookVFunc(particle, 0x27, ImpactDetach::func, ImpactDetach::thunk);
+			LightKit::HookVFunc(particle, 0x00, ImpactFree::func, ImpactFree::thunk);
 			SKSE::log::info("impact rows: a splash is lit at the call that sets its copy up (+0x{:X} in the exe)", site - REL::Module::get().base());
 		}
 
@@ -2327,8 +2327,8 @@ namespace Plugin
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&events);
 		}
 		REL::Relocation<std::uintptr_t> vtbl{ RE::Character::VTABLE[0] };
-		Load3D::func = vtbl.write_vfunc(0x6A, Load3D::thunk);
-		Set3D::func = vtbl.write_vfunc(0x6C, Set3D::thunk);
+		LightKit::HookVFunc(vtbl, 0x6A, Load3D::func, Load3D::thunk);
+		LightKit::HookVFunc(vtbl, 0x6C, Set3D::func, Set3D::thunk);
 		InstallStoreSite();
 		// after Light Placer's own hook of this slot (its hooks go in at plugin load, ours at data load), so its lights are there; none with no file to answer
 		gWatchTheirArt = OthersLightBodies();
@@ -2336,18 +2336,18 @@ namespace Plugin
 		InstallPartSites();
 		REL::Relocation<std::uintptr_t> art{ RE::ModelReferenceEffect::VTABLE[0] };
 		if (gWatchTheirArt || AnyArtRows()) {
-			ArtInit::func = art.write_vfunc(0x36, ArtInit::thunk);
+			LightKit::HookVFunc(art, 0x36, ArtInit::func, ArtInit::thunk);
 		}
 		if (AnyArtRows()) {
-			ArtDetach::func = art.write_vfunc(0x27, ArtDetach::thunk);
+			LightKit::HookVFunc(art, 0x27, ArtDetach::func, ArtDetach::thunk);
 		}
 		gMainThread = REX::W32::GetCurrentThreadId();
 		ShadowCut::Install(LeftOut);
 		// VR's slot and walk were not read: its creatures keep their plain lights
 		if (!REL::Module::IsVR()) {
 			REL::Relocation<std::uintptr_t> omni{ RE::VTABLE_BSShadowParabolicLight[0] };
-			CasterStep::func = omni.write_vfunc(0x10, CasterStep::thunk);
-			CasterHandedBack::func = omni.write_vfunc(0x0C, CasterHandedBack::thunk);
+			LightKit::HookVFunc(omni, 0x10, CasterStep::func, CasterStep::thunk);
+			LightKit::HookVFunc(omni, 0x0C, CasterHandedBack::func, CasterHandedBack::thunk);
 		}
 		if (AnyImpactRows()) {
 			InstallImpactCopied();

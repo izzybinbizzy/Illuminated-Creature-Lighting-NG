@@ -11,6 +11,8 @@
 // pushed whole. The method is the engine's own root list; main thread (the walk runs there - Signatures 107137). Not on VR, whose
 // walk was not read.
 
+#include "LightKit.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -220,7 +222,7 @@ namespace ShadowCut
 		}
 		Detail::gAsk = a_ask;
 		REL::Relocation<std::uintptr_t> table{ RE::VTABLE_BSShadowParabolicLight[0] };
-		Detail::Walk::func = table.write_vfunc(0x9, Detail::Walk::thunk);
+		LightKit::HookVFunc(table, 0x9, Detail::Walk::func, Detail::Walk::thunk);
 		SKSE::log::info("shadows: a glowing thing is left out of its own light's shadow (the omni shadow light's Accumulate)");
 	}
 }
